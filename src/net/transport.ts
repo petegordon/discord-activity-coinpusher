@@ -7,7 +7,7 @@ export type TransportEvents = {
   message: (env: Envelope) => void;
   /**
    * Host only: everyone currently connected: players (including self) and phone
-   * remotes. `accounts` (relay only): player id → verified House Tandem account.
+   * controllers. `accounts` (relay only): player id → verified House Tandem account.
    */
   peers: (playerIds: string[], accounts?: Record<string, string>) => void;
   /** Our host role changed, or we (re)connected to a new host. */
@@ -19,7 +19,7 @@ export type TransportStatus =
   | { kind: "connecting" }
   | { kind: "connected" }
   | { kind: "reconnecting" }
-  /** Remotes on the relay: no player has this remote's key registered. The transport keeps trying. */
+  /** Phone controllers on the relay: no player has this phone controller's key registered. The transport keeps trying. */
   | { kind: "unlinked" }
   | { kind: "failed"; reason: string };
 
@@ -34,10 +34,10 @@ export interface Transport {
   connect(): Promise<void>;
   send(msg: Msg, to: Target): void;
   /**
-   * Relay only: tell the room which remote may play for us, by the hash of the
-   * key in our remote link (null: none). See worker/src/remotes.ts.
+   * Relay only: tell the room which phone controller may play for us, by the hash
+   * of the key in our phone link (null: none). See worker/src/phoneControllers.ts.
    */
-  registerRemote?(keyHash: string | null): void;
+  registerPhoneControllerKey?(keyHash: string | null): void;
   on<K extends keyof TransportEvents>(event: K, cb: TransportEvents[K]): void;
   close(): void;
 }

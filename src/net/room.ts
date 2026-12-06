@@ -17,7 +17,7 @@ export type RoomEvents = {
   state: (players: Player[], game: GameState) => void;
   /** A physics frame: the bodies it carried (`delta`) and every body's latest pose after applying it (`all`). */
   frame: (frame: Frame, delta: Body[], all: Map<number, Body>) => void;
-  /** `player` is the player id, even when their phone remote sent it. */
+  /** `player` is the player id, even when their phone controller sent it. */
   aim: (player: string, aim: number) => void;
   status: (status: TransportStatus) => void;
   role: (isHost: boolean) => void;
@@ -41,8 +41,9 @@ const defaultSim: SimFactory = async () => (await import("../sim/world")).DozerS
  * the physics) and broadcasts its results; everyone (host included) renders
  * from the same "state" and "frame" messages.
  *
- * With role "remote" this is a phone remote: it never joins as a player or
- * becomes host, and only aims, drops and shakes for the player it's paired with.
+ * With role "phone-controller" this is a phone controller: it never joins as a
+ * player or becomes host, and only aims, drops and shakes for the player whose
+ * PlayerControllerSlot holds it.
  */
 export class Room {
   players: Player[] = [];
@@ -124,26 +125,28 @@ export class Room {
   }
 
   /**
-   * Make `remoteId` our phone remote (replacing any other). `keyHash` is the hash of
-   * the key in its link: on the relay, only a remote presenting that key gets in.
+   * Bind a PlayerControllerSlot: the phone controller `phoneControllerId` to us (the
+   * player already exists), replacing any other phone. `keyHash` is the hash of the
+   * key in its link: on the relay, only a phone controller presenting that key gets in.
    */
-  pair(remoteId: string, keyHash?: string) {
-    if (keyHash) this.transport.registerRemote?.(keyHash);
-    this.request({ t: "pair", remoteId });
+  bindPlayerControllerSlot(phoneControllerId: string, keyHash?: string) {
+    if (keyHash) this.transport.registerPhoneControllerKey?.(keyHash);
+    this.request({ t: "bind-player-controller-slot", phoneControllerId });
   }
 
-  unpair() {
-    this.transport.registerRemote?.(null);
-    this.request({ t: "unpair" });
+  /** Unbind our phone controller's PlayerControllerSlot. Its link stops working. */
+  unbindPlayerControllerSlot() {
+    this.transport.registerPhoneControllerKey?.(null);
+    this.request({ t: "unbind-player-controller-slot" });
   }
 
-  /** The player an id belongs to: the player themselves, or the one whose phone remote it is. */
+  /** The player an id belongs to: the player themselves, or the one whose phone controller it is. */
   playerFor(id: string): Player | undefined {
-    return this.players.find((p) => p.id === id || p.remoteId === id);
+    return this.players.find((p) => p.id === id || p.phoneControllerId === id);
   }
 
   private request(msg: Msg) {
-    if (this.role === "remote") this.transport.send(msg, "host");
+    if (this.role === "phone-controller") this.transport.send(msg, "host");
     else if (this.authority) this.broadcast(this.authority.handle(this.self.id, msg));
     else this.transport.send(msg, "host");
   }
@@ -196,7 +199,7 @@ export class Room {
       return;
     }
     if (env.to === "host") {
-      if (this.authority) this.broadcast(this.authority.handle(env.from, msg, env.remote === true));
+      if (this.authority) this.broadcast(this.authority.handle(env.from, msg, env.fromPhoneController === true));
       return;
     }
     // Only the host broadcasts state and frames (transports enforce this too).
@@ -210,9 +213,9 @@ export class Room {
   }
 
   private onHostChange(isHost: boolean) {
-    if (this.role === "remote") {
-      // Transports never make a remote the host; just ask whoever is for the state.
-      this.transport.send({ t: "remote-hello" }, "host");
+    if (this.role === "phone-controller") {
+      // Transports never make a phone controller the host; just ask whoever is for the state.
+      this.transport.send({ t: "phone-controller-hello" }, "host");
       this.events.emit("role", false);
       return;
     }
@@ -245,11 +248,11 @@ export class Room {
     this.events.emit("role", isHost);
   }
 
-  /** Host only: who is connected right now (players and remotes). Absent players are dropped after the grace period. */
+  /** Host only: who is connected right now (players and phone controllers). Absent players are dropped after the grace period. */
   private onPeers(ids: string[], accounts?: Record<string, string>) {
     if (!this.authority) return;
     const present = new Set(ids);
-    this.broadcast(this.authority.remotesOnline(present));
+    this.broadcast(this.authority.phoneControllersAvailable(present));
     if (accounts) this.broadcast(this.authority.setAccounts(accounts));
     const t = this.now();
     for (const p of this.authority.players) {

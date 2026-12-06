@@ -1,7 +1,8 @@
 import Peer, { type DataConnection, type PeerError, type PeerOptions } from "peerjs";
 import { verifyPlayerKey } from "./identityKey";
-import { CLIENT_BROADCASTS, isEnvelope, THROTTLED, type Envelope, type Msg, type Role, type Target } from "./protocol";
+import { CLIENT_BROADCASTS, THROTTLED, type Msg, type Role, type Target } from "./protocol";
 import { Emitter, type Transport, type TransportEvents } from "./transport";
+import { decodeEnvelope, isWireEnvelope, peerEnvelope, peerMetadata, readPeerMetadata, stampedEnvelope, type WireEnvelope } from "./wire";
 
 const HEARTBEAT_MS = 3_000;
 const DEAD_AFTER_MS = 10_000;
@@ -30,7 +31,7 @@ type JoinResult = "joined" | "no-host" | "timeout";
  * The host registers the well-known id `dozer-<room>-host`; everyone else
  * connects to it. When the host disappears, players try to claim the id in
  * join order (see `successionDelay`), and the rest reconnect to the winner.
- * A phone remote (role "remote") never claims host; it only joins.
+ * A phone controller (role "phone-controller") never claims host; it only joins.
  */
 export class PeerJsTransport implements Transport {
   readonly kind = "peerjs";
@@ -67,8 +68,8 @@ export class PeerJsTransport implements Transport {
   async connect() {
     this.events.emit("status", { kind: "connecting" });
     this.heartbeat = setInterval(() => this.beat(), HEARTBEAT_MS);
-    // A remote may well be opened before the table, so it waits as long as a migration would.
-    await this.establish(this.role === "remote" ? Date.now() + MIGRATION_DEADLINE_MS : null);
+    // A phone controller may well be opened before the table, so it waits as long as a migration would.
+    await this.establish(this.role === "phone-controller" ? Date.now() + MIGRATION_DEADLINE_MS : null);
   }
 
   /**
@@ -173,7 +174,7 @@ export class PeerJsTransport implements Transport {
       const conn = peer.connect(this.hostPeerId, {
         reliable: true,
         serialization: "json",
-        metadata: { playerId: this.selfId, key: this.key, role: this.role },
+        metadata: peerMetadata(this.selfId, this.key, this.role),
       });
       let settled = false;
       const finish = (r: JoinResult) => {
@@ -196,7 +197,8 @@ export class PeerJsTransport implements Transport {
         this.lastSeen.set(conn, Date.now());
         conn.on("data", (data) => {
           this.lastSeen.set(conn, Date.now());
-          if (isEnvelope(data)) this.events.emit("message", data);
+          const env = decodeEnvelope(data);
+          if (env) this.events.emit("message", env);
         });
         finish("joined");
       });
@@ -220,11 +222,10 @@ export class PeerJsTransport implements Transport {
   }
 
   private acceptConnection(conn: DataConnection) {
-    const meta = conn.metadata as { playerId?: unknown; key?: unknown; role?: unknown } | undefined;
-    const playerId = meta?.playerId;
-    const remote = meta?.role === "remote";
+    const meta = readPeerMetadata(conn.metadata);
+    const playerId = meta.playerId;
     let verified = false;
-    const ready = typeof playerId === "string" && playerId !== this.selfId ? verifyPlayerKey(playerId, meta?.key) : Promise.resolve(false);
+    const ready = typeof playerId === "string" && playerId !== this.selfId ? verifyPlayerKey(playerId, meta.key) : Promise.resolve(false);
     void ready.then((ok) => {
       verified = ok;
       if (!ok) conn.close();
@@ -234,16 +235,17 @@ export class PeerJsTransport implements Transport {
     conn.on("data", (data) => {
       if (!verified) return;
       this.lastSeen.set(conn, Date.now());
-      if (!isEnvelope(data)) return;
+      if (!isWireEnvelope(data)) return;
       const id = playerId as string;
       // Never trust the sender's claimed identity or role.
-      const env: Envelope = { ...data, from: id, remote };
+      const stamped = stampedEnvelope(data, id, meta.isPhoneController);
+      const env = decodeEnvelope(stamped)!;
       if (env.to === "all") {
         if (!CLIENT_BROADCASTS.has(env.msg.t)) return;
         const now = Date.now();
         if (env.msg.t === THROTTLED && now - (this.lastAim.get(id) ?? 0) < AIM_MIN_INTERVAL_MS) return;
         this.lastAim.set(id, now);
-        this.forward(env, id);
+        this.forward(stamped, id);
       }
       this.events.emit("message", env);
     });
@@ -266,7 +268,7 @@ export class PeerJsTransport implements Transport {
     this.events.emit("peers", [this.selfId, ...this.conns.keys()]);
   }
 
-  private forward(env: Envelope, except: string) {
+  private forward(env: WireEnvelope, except: string) {
     for (const [id, conn] of this.conns) if (id !== except && conn.open) conn.send(env);
   }
 
@@ -284,7 +286,7 @@ export class PeerJsTransport implements Transport {
   }
 
   send(msg: Msg, to: Target) {
-    const env: Envelope = { from: this.selfId, to, msg };
+    const env = peerEnvelope(this.selfId, to, msg);
     if (this.isHost) {
       if (to === "all") this.forward(env, this.selfId);
     } else if (this.hostConn?.open) {

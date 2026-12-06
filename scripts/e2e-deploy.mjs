@@ -20,7 +20,7 @@ async function run(path, failLoads) {
   await ctx.addInitScript(() => localStorage.setItem("dozer.name", "Tester"));
   const page = await ctx.newPage();
   let scriptLoads = 0;
-  await page.route(/\/assets\/(main|remote)-[^/]+\.js$/, async (route) => {
+  await page.route(/\/assets\/(main|phoneController)-[^/]+\.js$/, async (route) => {
     scriptLoads++;
     if (scriptLoads <= failLoads) {
       await route.fulfill({ status: 200, contentType: "text/html", body: "<!doctype html><title>not yet</title>" });
@@ -43,11 +43,11 @@ async function run(path, failLoads) {
   await ctx.close();
 }
 
-// Phone remote page: one failed load, then it works.
+// Phone-as-controller page (still served at /remote): one failed load, then it works.
 {
   const { page, ctx, loads } = await run("/remote?room=GUARD1&t=relay", 1);
   await page.waitForSelector("#r-message:not([hidden])", { timeout: 20_000 }); // no key in this link: "Scan the code"
-  check(loads() === 2, "remote page recovered after 1 reload");
+  check(loads() === 2, "phone-as-controller page recovered after 1 reload");
   await ctx.close();
 }
 

@@ -23,12 +23,12 @@ import { fakeCtx, FakeResponse, FakeSocket } from "./relayFakes";
 
 // The code's own names for these things: the only part of this file a rename touches.
 const NAMES = {
-  linkModule: "../src/remote/link",
-  phoneRole: "remote" as const,
-  link: (m: Record<string, unknown>) => m.remoteLink as (room: string, transport: "relay" | "peerjs", key: string, origin?: string) => string,
-  parseLink: (m: Record<string, unknown>) => m.parseRemoteLink as (href: string) => unknown,
-  bind: (room: Room, phoneId: string, hash?: string) => room.pair(phoneId, hash),
-  unbind: (room: Room) => room.unpair(),
+  linkModule: "../src/phone-controller/link",
+  phoneRole: "phone-controller" as const,
+  link: (m: Record<string, unknown>) => m.phoneControllerLink as (room: string, transport: "relay" | "peerjs", key: string, origin?: string) => string,
+  parseLink: (m: Record<string, unknown>) => m.parsePhoneControllerLink as (href: string) => unknown,
+  bind: (room: Room, phoneId: string, hash?: string) => room.bindPlayerControllerSlot(phoneId, hash),
+  unbind: (room: Room) => room.unbindPlayerControllerSlot(),
 };
 
 /** Real hashing finishes off the timer queue; this lets the tests wait for it. */

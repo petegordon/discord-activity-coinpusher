@@ -1,4 +1,4 @@
-import "./remote.css";
+import "./phone-controller.css";
 import { CoinAudio } from "../audio";
 import { createGame, type GameState } from "../game/dozer";
 import { CoinController } from "../input/controller";
@@ -9,13 +9,15 @@ import type { Player } from "../net/protocol";
 import { RelayTransport } from "../net/relay";
 import { Room } from "../net/room";
 import type { TransportStatus } from "../net/transport";
+import { phoneControllerKeyStorageKey } from "../net/wire";
 import { apiBase, debug } from "../platform/env";
 import { fmt } from "../ui";
-import { parseRemoteLink } from "./link";
+import { parsePhoneControllerLink } from "./link";
 
 /**
- * The phone remote: a phone browser tab that aims, drops and shakes for a
- * seat at a machine running elsewhere (Discord, a desktop). See PHONE-REMOTE.md.
+ * The phone-as-controller page: a phone browser tab that is a controller of
+ * kind phone. It aims, drops and shakes for the player it is bound to, whose
+ * machine runs elsewhere (Discord, a desktop). See PHONE-CONTROLLER.md.
  */
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -28,8 +30,8 @@ function message(title: string, text: string, retry = false) {
 }
 
 /** The key arrives in the link's fragment; keep it for refreshes, then take it out of the address bar. */
-function remoteKey(room: string, fromLink: string | null): string | null {
-  const storageKey = `dozer.remote.${room}`;
+function phoneControllerKey(room: string, fromLink: string | null): string | null {
+  const storageKey = phoneControllerKeyStorageKey(room);
   try {
     if (fromLink) sessionStorage.setItem(storageKey, fromLink);
     else fromLink = sessionStorage.getItem(storageKey);
@@ -41,8 +43,8 @@ function remoteKey(room: string, fromLink: string | null): string | null {
 }
 
 function boot() {
-  const params = parseRemoteLink(location.href);
-  const key = params ? remoteKey(params.room, params.key) : null;
+  const params = parsePhoneControllerLink(location.href);
+  const key = params ? phoneControllerKey(params.room, params.key) : null;
   $("r-retry").addEventListener("click", () => location.reload());
   if (!params || !key) {
     $("r-start").hidden = true;
@@ -76,7 +78,8 @@ function boot() {
     clearTimeout(hintTimer);
     hintTimer = setTimeout(() => ($("r-hint").textContent = ""), 2400);
   };
-  const me = () => players.find((p) => p.remoteId === selfId);
+  /** The player whose PlayerControllerSlot holds this phone. */
+  const me = () => players.find((p) => p.phoneControllerId === selfId);
   const myCoins = () => {
     const m = me();
     return m ? (game.coins[m.id] ?? 0) : 0;
@@ -211,9 +214,10 @@ function boot() {
     selfId = await playerIdFromKey(key!);
     const transport =
       params!.transport === "relay"
-        ? new RelayTransport(params!.room, selfId, key!, apiBase, { role: "remote" })
-        : new PeerJsTransport(params!.room, selfId, key!, await peerOptions(), "remote");
-    const r = new Room(transport, { id: selfId, key: key!, name: "remote" }, Date.now, "remote");
+        ? new RelayTransport(params!.room, selfId, key!, apiBase, { role: "phone-controller" })
+        : new PeerJsTransport(params!.room, selfId, key!, await peerOptions(), "phone-controller");
+    // The name is never sent: a phone controller doesn't join as a player.
+    const r = new Room(transport, { id: selfId, key: key!, name: "phone controller" }, Date.now, "phone-controller");
     room = r;
     r.on("status", status);
     r.on("state", (p, g) => {

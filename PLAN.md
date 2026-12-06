@@ -7,7 +7,7 @@ A multiplayer **carnival coin pusher** with a 3D cabinet. It runs **as a Discord
 
 Shakes that land **together** topple the prize tower, but every shake fills a shared **tilt alarm**.
 
-It's a sibling of [discord-activity-dice](https://github.com/petegordon/discord-activity-dice) and [discord-activity-roulette](https://github.com/petegordon/discord-activity-roulette). It reuses their networking, Discord, Worker and phone-remote infrastructure, and the dice [PLAN.md](https://github.com/petegordon/discord-activity-dice/blob/main/PLAN.md) documents those parts in depth. This file covers what's different.
+It's a sibling of [discord-activity-dice](https://github.com/petegordon/discord-activity-dice) and [discord-activity-roulette](https://github.com/petegordon/discord-activity-roulette). It reuses their networking, Discord, Worker and phone-as-controller infrastructure, and the dice [PLAN.md](https://github.com/petegordon/discord-activity-dice/blob/main/PLAN.md) documents those parts in depth. This file covers what's different.
 
 **Stack:**
 - Three.js for rendering
@@ -80,7 +80,7 @@ About 15 times a second, the host broadcasts a `frame`:
 Every 30th frame, and whenever someone joins, the frame is a **keyframe** with every body. Clients draw about 110 ms in the past and blend between the two frames either side, so motion is smooth despite network jitter. The host renders from its own frames the same way.
 
 ### 2.3 Host migration
-Every client keeps the latest pose of every body from the frames. When the host leaves, the next host loads Rapier and rebuilds the shelf from those poses (velocities start at rest). It keeps the same ids, so nobody's view jumps. It carries the tilt meter and any lock over too. `scripts/e2e-remote.mjs` checks this: 194 bodies before the host left, 194 after.
+Every client keeps the latest pose of every body from the frames. When the host leaves, the next host loads Rapier and rebuilds the shelf from those poses (velocities start at rest). It keeps the same ids, so nobody's view jumps. It carries the tilt meter and any lock over too. `scripts/e2e-phone-controller.mjs` checks this: 194 bodies before the host left, 194 after.
 
 ## 3. Input (`src/input/`)
 - **Aim** comes from gravity across the phone's short axis (`rollDeg`). It works the same whether you hold the phone flat and pointing forward, or upright like a steering wheel. A **35° roll** turns the chute fully (±40°). Chutes sit toward the middle (within the win tray for up to four players), so every player can aim both ways.
@@ -92,10 +92,10 @@ Every client keeps the latest pose of every body from the frames. When the host 
   - Drag sideways on the pad to aim, and let go to drop. Swipe up to throw further.
   - **SHAKE** button.
   - Keys: ←/→ aim, Space drops, S shakes.
-  - Or pair a phone (§4).
+  - Or connect a phone as controller (§4).
 
-## 4. Phone remote
-Discord doesn't let Activities read motion sensors, so any phone can play for a seat. See [PHONE-REMOTE.md](PHONE-REMOTE.md). A remote can only ask for the state, aim, drop and shake for the player it's paired with.
+## 4. Phone as controller
+Discord doesn't let Activities read motion sensors, so any phone can be a player's controller. See [PHONE-CONTROLLER.md](PHONE-CONTROLLER.md). A phone controller can only ask for the state, aim, drop and shake for the player it's bound to.
 
 ## 5. Networking & platform
 Unchanged from the roulette game, apart from the messages:
@@ -112,7 +112,7 @@ The host-authoritative star, host migration, the PeerJS and relay transports, Di
 | `VITE_DISCORD_CLIENT_ID` | `.env.production` | **Empty until the Discord app is created** |
 | `DISCORD_CLIENT_ID` | `wrangler.jsonc` vars | Same |
 | `DISCORD_CLIENT_SECRET` | `wrangler secret put` | From the Developer Portal |
-| `VITE_PUBLIC_ORIGIN` | `.env.production` | `https://coins.housetandem.com` (where phones open the remote from inside Discord) |
+| `VITE_PUBLIC_ORIGIN` | `.env.production` | `https://coins.housetandem.com` (where phones open the phone-as-controller page from inside Discord) |
 
 ## 7. Ideas not in v1 (need a design decision first)
 - Different prizes, bonus pockets or power-up coins; levels or a prize "collection".

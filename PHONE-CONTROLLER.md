@@ -10,7 +10,7 @@ The game uses the House Tandem vocabulary for players and controllers (the contr
 
 - A **Player** is a person at the table. In a Discord Activity the player exists first.
 - A **Controller** is an input device. A phone is a controller of kind `phone`: a **phone controller**. The player's own screen (touch, mouse, keyboard) is a controller too.
-- A **PlayerControllerSlot** binds one controller to one player. It exists from bind to unbind. Opening the 📱 sheet binds a slot for a new phone controller to you; **Disconnect phone** unbinds it.
+- A **PlayerControllerSlot** binds one controller to one player. It exists from bind to unbind. Opening the 📱 sheet binds a slot for a new phone controller to you; **Disconnect** unbinds it.
 - A controller is **Available** while its page is open and connected to the game, and **Unavailable** otherwise. An Unavailable phone controller keeps its slot: when it reconnects it plays for the same player.
 
 To players we say **Phone as controller** for the feature and **phone controller** for the thing ("Phone controller connected").
@@ -21,12 +21,12 @@ Discord runs Activities in a cross-origin iframe that isn't delegated the `accel
 
 ## At the table
 
-- **📱** (top right), **Phone as controller** in the lobby, or the button under the pad opens a sheet. The sheet has:
+- **📱** (top right), **Phone as controller** in the lobby, or **📱 Play with your phone** under the pad opens a sheet. The sheet has:
   - a QR code, made locally with `uqr`
   - the full link and **Copy link**
   - in Discord on a phone, a request for a **second phone or tablet** (an *Open on this phone* button was removed 2026-11-11: one phone can't be the table and the controller); dragging on the pad stays as the fallback
-- Once the phone connects, everyone sees a 📱 badge on your name and the sheet closes. The pad then says **PHONE CONTROLLER CONNECTED**.
-- **New link** revokes the old one. **Disconnect phone** stops using the phone.
+- Once the phone connects, everyone sees a 📱 badge on your name and the sheet closes. The pad then says **PLAY WITH YOUR PHONE**.
+- **New link** revokes the old one. **Disconnect** stops using the phone.
 
 ## On the phone (`/remote`)
 

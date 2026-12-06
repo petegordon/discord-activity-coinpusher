@@ -260,7 +260,7 @@ export class UI {
         ? "Hold here, roll your wrist to aim, flick to drop. Let go and jerk up to shake."
         : "Drag sideways to aim, let go to drop (swipe up to throw further). Keys: ← → Space S";
     } else if (state === "phone") {
-      title.textContent = opts.phoneControllerAvailable ? "PHONE CONTROLLER CONNECTED" : "YOUR CHUTE";
+      title.textContent = opts.phoneControllerAvailable ? "PLAY WITH YOUR PHONE" : "YOUR CHUTE";
       sub.textContent = opts.phoneControllerAvailable ? "Roll it to aim, flick to drop, jerk it up to shake" : (opts.why ?? "");
     } else if (state === "empty") {
       title.textContent = "OUT OF COINS";

@@ -160,7 +160,7 @@ try {
 
   await alice.waitForFunction(() => window.dozer.scene.counts.coins > 100, null, { timeout: 60_000, ...poll });
   await alice.click("#start");
-  await bob.waitForFunction(() => document.querySelector("#zone .zone-title")?.textContent === "PHONE CONTROLLER CONNECTED", null, { timeout: 15_000, ...poll });
+  await bob.waitForFunction(() => document.querySelector("#zone .zone-title")?.textContent === "PLAY WITH YOUR PHONE", null, { timeout: 15_000, ...poll });
 
   // Roll right and flick: a coin from Bob's chute, aimed right, seen by Alice.
   const aimSeen = alice.evaluate(

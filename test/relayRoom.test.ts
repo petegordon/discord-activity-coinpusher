@@ -61,11 +61,10 @@ async function setup(opts: { roomName?: string; ht?: Partial<Ht> } = {}) {
 }
 
 /**
- * These tests talk to the room as a browser does, so the messages below are in
- * the wire's own words, which can't change (worker/src/wire.ts): role=remote is
- * a phone controller's socket, "pair" asks the host to bind a
- * PlayerControllerSlot, "remote-key" registers a phone link's key, and
- * `remotes` lists the phone controllers.
+ * These tests talk to the room as a browser does (worker/src/wire.ts):
+ * role=phone-controller is a phone controller's socket, "bind-phone-controller"
+ * asks the host to bind a PlayerControllerSlot, "phone-controller-key" registers
+ * a phone link's key, and `phoneControllers` lists the phone controllers.
  */
 
 /** A phone link: its key, the phone controller's id and the key's hash. */
@@ -87,21 +86,21 @@ describe("a phone controller joining a relay room", () => {
     const b = (await connect("b")) as FakeSocket;
     await toRoom(b, { t: "join" });
     const l = await link();
-    await toRoom(b, { t: "remote-key", hash: l.hash });
-    await say(b, { to: "host", msg: { t: "pair", remoteId: l.id } });
-    expect(heard(host, "pair")).toHaveLength(1);
+    await toRoom(b, { t: "phone-controller-key", hash: l.hash });
+    await say(b, { to: "host", msg: { t: "bind-phone-controller", phoneControllerId: l.id } });
+    expect(heard(host, "bind-phone-controller")).toHaveLength(1);
 
     const r = (await connect(l.id, "phone-controller")) as FakeSocket;
     expect(r.sent).toEqual([]);
-    expect(peersOf(host)?.remotes).toEqual([]);
+    expect(peersOf(host)?.phoneControllers).toEqual([]);
     await toRoom(r, { t: "join", key: l.key });
     expect(r.closed).toBeNull();
-    expect(peersOf(host)?.remotes).toEqual([l.id]);
-    expect(peersOf(r)?.remotes).toEqual([l.id]);
+    expect(peersOf(host)?.phoneControllers).toEqual([l.id]);
+    expect(peersOf(r)?.phoneControllers).toEqual([l.id]);
     expect((r.deserializeAttachment() as { owner: string }).owner).toBe("b");
     // What it sends the host is marked as a phone controller's.
     await say(r, { to: "host", msg: { t: "drop", aim: 0, power: 0.5, spin: 0 } });
-    expect(heard(host, "drop").at(-1)).toMatchObject({ from: l.id, remote: true });
+    expect(heard(host, "drop").at(-1)).toMatchObject({ from: l.id, phoneController: true });
   });
 
   it("with a key nobody registered is closed at once and is sent nothing", async () => {
@@ -120,7 +119,7 @@ describe("a phone controller joining a relay room", () => {
 
     // A key that is someone's, presented under another id.
     const other = await link();
-    await toRoom(a, { t: "remote-key", hash: other.hash });
+    await toRoom(a, { t: "phone-controller-key", hash: other.hash });
     const r2 = (await connect(l.id, "phone-controller")) as FakeSocket;
     await toRoom(r2, { t: "join", key: other.key });
     expect(r2.closed?.code).toBe(4003);
@@ -134,9 +133,9 @@ describe("a phone controller joining a relay room", () => {
     const before = a.sent.length;
 
     const l = await link();
-    await toRoom(a, { t: "remote-key", hash: l.hash });
+    await toRoom(a, { t: "phone-controller-key", hash: l.hash });
     const chatty = (await connect(l.id, "phone-controller")) as FakeSocket;
-    await say(chatty, { to: "host", msg: { t: "remote-hello" } });
+    await say(chatty, { to: "host", msg: { t: "phone-controller-hello" } });
     expect(chatty.closed?.code).toBe(4003);
     expect(chatty.sent).toEqual([]);
 
@@ -174,8 +173,8 @@ describe("a phone controller's registration", () => {
     const host = (await s.connect("h")) as FakeSocket;
     const a = (await s.connect("a")) as FakeSocket;
     const l = await link();
-    await s.toRoom(a, { t: "join", remote: l.hash });
-    await s.say(a, { to: "host", msg: { t: "pair", remoteId: l.id } });
+    await s.toRoom(a, { t: "join", phoneController: l.hash });
+    await s.say(a, { to: "host", msg: { t: "bind-phone-controller", phoneControllerId: l.id } });
     const r = (await s.connect(l.id, "phone-controller")) as FakeSocket;
     await s.toRoom(r, { t: "join", key: l.key });
     expect(r.closed).toBeNull();
@@ -185,7 +184,7 @@ describe("a phone controller's registration", () => {
   it("goes with a new link: the old phone controller is closed and its key no longer works", async () => {
     const { connect, toRoom, a, l, r } = await bound();
     const next = await link();
-    await toRoom(a, { t: "remote-key", hash: next.hash });
+    await toRoom(a, { t: "phone-controller-key", hash: next.hash });
     expect(r.closed?.code).toBe(4003);
     const again = (await connect(l.id, "phone-controller")) as FakeSocket;
     await toRoom(again, { t: "join", key: l.key });
@@ -197,7 +196,7 @@ describe("a phone controller's registration", () => {
 
   it("goes when the player unbinds", async () => {
     const { toRoom, a, r } = await bound();
-    await toRoom(a, { t: "remote-key" });
+    await toRoom(a, { t: "phone-controller-key" });
     expect(r.closed?.code).toBe(4003);
   });
 
@@ -214,7 +213,7 @@ describe("a phone controller's registration", () => {
     // The player comes back and says its key again: the phone controller stays.
     vi.setSystemTime(T0 + PHONE_CONTROLLER_GRACE_MS - 1000);
     const back = (await connect("a")) as FakeSocket;
-    await toRoom(back, { t: "join", remote: l.hash });
+    await toRoom(back, { t: "join", phoneController: l.hash });
     vi.setSystemTime(T0 + PHONE_CONTROLLER_GRACE_MS * 3);
     await sweep(host);
     expect(r2.closed).toBeNull();
@@ -233,22 +232,22 @@ describe("a phone controller's registration", () => {
     const { connect, say, toRoom, host, l, r } = await bound();
     const b = (await connect("b")) as FakeSocket;
     await toRoom(b, { t: "join" });
-    const binds = () => heard(host, "pair").map((e) => e.from);
+    const binds = () => heard(host, "bind-phone-controller").map((e) => e.from);
     expect(binds()).toEqual(["a"]);
 
     // b asks for a's phone controller without a registration, then with one made up to match its id.
-    await say(b, { to: "host", msg: { t: "pair", remoteId: l.id } });
-    await toRoom(b, { t: "remote-key", hash: l.id + "0".repeat(48) });
-    await say(b, { to: "host", msg: { t: "pair", remoteId: l.id } });
+    await say(b, { to: "host", msg: { t: "bind-phone-controller", phoneControllerId: l.id } });
+    await toRoom(b, { t: "phone-controller-key", hash: l.id + "0".repeat(48) });
+    await say(b, { to: "host", msg: { t: "bind-phone-controller", phoneControllerId: l.id } });
     expect(binds()).toEqual(["a"]);
     expect(r.closed).toBeNull();
-    expect((b.deserializeAttachment() as { remoteHash?: string }).remoteHash).toBeUndefined();
+    expect((b.deserializeAttachment() as { phoneControllerKeyHash?: string }).phoneControllerKeyHash).toBeUndefined();
     expect((r.deserializeAttachment() as { owner: string }).owner).toBe("a");
 
     // b's own link works for b.
     const mine = await link();
-    await toRoom(b, { t: "remote-key", hash: mine.hash });
-    await say(b, { to: "host", msg: { t: "pair", remoteId: mine.id } });
+    await toRoom(b, { t: "phone-controller-key", hash: mine.hash });
+    await say(b, { to: "host", msg: { t: "bind-phone-controller", phoneControllerId: mine.id } });
     expect(binds()).toEqual(["a", "b"]);
   });
 });
@@ -393,10 +392,25 @@ describe("the Worker in front of the room", () => {
   it("passes a phone controller on without a key in the address, and still asks players for theirs", async () => {
     const { id, key } = await newIdentity();
     const { call, reached } = await worker();
-    expect((await call(`https://x/api/relay/ROOM?id=${id}&role=remote`, { headers: ws })).status).toBe(101);
+    expect((await call(`https://x/api/relay/ROOM?id=${id}&role=phone-controller`, { headers: ws })).status).toBe(101);
     expect((await call(`https://x/api/relay/ROOM?id=${id}`, { headers: ws })).status).toBe(403);
     expect((await call(`https://x/api/relay/ROOM?id=${id}&key=${key}`, { headers: ws })).status).toBe(101);
     expect(reached).toHaveLength(2);
+  });
+
+  it("after a deploy: redirects the phone page's old address, and refuses the old role instead of taking it for a player", async () => {
+    const { id, key } = await newIdentity();
+    const { call, reached } = await worker();
+    // A QR code still on a screen, or a phone tab left open and reloaded: one redirect to the page's new address.
+    const moved = await call("https://x/remote?room=AB12&t=relay");
+    expect(moved.status).toBe(302);
+    expect(moved.headers.get("Location")).toBe("https://x/phone?room=AB12&t=relay");
+    // A phone page loaded before the deploy still dials with role=remote.
+    const refused = await call(`https://x/api/relay/ROOM?id=${id}&role=remote`, { headers: ws });
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toEqual({ error: "bad role" });
+    expect((await call(`https://x/api/relay/ROOM?id=${id}&key=${key}&role=remote`, { headers: ws })).status).toBe(400);
+    expect(reached).toHaveLength(0);
   });
 
   it("takes a ticket for a Discord room until it expires, and names the account only from the ticket", async () => {

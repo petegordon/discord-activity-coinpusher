@@ -1,4 +1,4 @@
-import { isPhoneController, phoneControllerKeyHashOf, type Attachment } from "./wire";
+import { isPhoneController, type Attachment } from "./wire";
 
 /**
  * Which phone controllers a room takes.
@@ -21,8 +21,8 @@ import { isPhoneController, phoneControllerKeyHashOf, type Attachment } from "./
  * also reconnect.
  *
  * These are pure functions over the sockets' attachments; the Durable Object
- * (worker/src/index.ts) applies what they decide. The attachment's field names
- * are storage (worker/src/wire.ts).
+ * (worker/src/index.ts) applies what they decide. The attachment is typed in
+ * worker/src/wire.ts.
  */
 export const HASH_RE = /^[0-9a-f]{64}$/;
 /** A phone controller's id is the first 16 hex chars of its key's hash (src/net/identityKey.ts). */
@@ -56,7 +56,7 @@ export function registration(sockets: Sock[], playerId: string, hash: unknown): 
   for (const s of sockets) {
     if (isPlayer(s)) {
       if (s.att.id === id) return undefined;
-      const registered = phoneControllerKeyHashOf(s.att);
+      const registered = s.att.phoneControllerKeyHash;
       if (s.att.id !== playerId && registered && phoneControllerIdOf(registered) === id) return undefined;
     } else if (isAdmitted(s) && s.att.id === id && s.att.owner !== playerId) return undefined;
   }
@@ -71,7 +71,7 @@ export function registration(sockets: Sock[], playerId: string, hash: unknown): 
  */
 export function phoneControllerOwner(sockets: Sock[], phoneControllerId: string, hash: string): { owner: string; orphanedAt?: number } | null {
   if (!HASH_RE.test(hash) || phoneControllerIdOf(hash) !== phoneControllerId) return null;
-  const player = sockets.find((s) => isPlayer(s) && phoneControllerKeyHashOf(s.att) === hash);
+  const player = sockets.find((s) => isPlayer(s) && s.att.phoneControllerKeyHash === hash);
   if (player) return { owner: player.att.id };
   const earlier = sockets.find((s) => isAdmitted(s) && s.att.id === phoneControllerId && s.att.keyHash === hash && s.att.owner);
   if (earlier) return { owner: earlier.att.owner!, ...(earlier.att.orphanedAt !== undefined ? { orphanedAt: earlier.att.orphanedAt } : {}) };
@@ -96,7 +96,7 @@ export function reviewPhoneControllers<T extends Sock>(sockets: T[], now: number
     // The player's socket, once it has said what its phone link's key is.
     const owners = sockets.filter((p) => isPlayer(p) && p.att.id === a.owner && p.att.joined);
     if (owners.length) {
-      if (!a.keyHash || !owners.some((p) => phoneControllerKeyHashOf(p.att) === a.keyHash)) close.push(s);
+      if (!a.keyHash || !owners.some((p) => p.att.phoneControllerKeyHash === a.keyHash)) close.push(s);
       else if (a.orphanedAt !== undefined) {
         const { orphanedAt: _gone, ...rest } = a;
         update.push({ sock: s, att: rest });

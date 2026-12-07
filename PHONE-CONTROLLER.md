@@ -28,7 +28,7 @@ Discord runs Activities in a cross-origin iframe that isn't delegated the `accel
 - Once the phone connects, everyone sees a 📱 badge on your name and the sheet closes. The pad then says **PLAY WITH YOUR PHONE**.
 - **New link** revokes the old one. **Disconnect** stops using the phone.
 
-## On the phone (`/remote`)
+## On the phone (`/phone`)
 
 The page keeps its old address, because QR codes and shared links point at it.
 
@@ -53,31 +53,36 @@ The page keeps its old address, because QR codes and shared links point at it.
 - On the relay, a phone controller joins only with its key. The table registers the SHA-256 of the key with the room over its own socket (in its first message, and again on every new link or unbind). The phone controller sends the key in its first message, never in the socket's address. The room takes it only when a player there registered that key, and it then plays for that player only. A phone controller whose key isn't registered is closed (code 4003) without being sent anything; it keeps trying, slowly, so it picks the link up if it comes back. A phone controller outlasts a short drop of its player's connection (10 s). See `worker/src/phoneControllers.ts`.
 - Anyone with the link can play your coins, so the sheet warns not to show the code on a stream.
 
-## The wire keeps its old names
+## Names on the wire
 
-The messages, addresses and stored names were written before this vocabulary, and they can't change: tabs opened before a deploy stay open, and links people have already shared must keep working. So the old names live on in exactly two commented files, and nowhere else in the code:
+The wire uses the same words as the code. Every deploy updates the table, the phone page and the Worker together, so a wire name can change when the vocabulary does; the names below replaced the older "remote" and "pair" ones in one step (controller lab #188). The messages are typed in `src/net/protocol.ts` and sent exactly as typed. `src/net/wire.ts` (browser) and `worker/src/wire.ts` (relay) pack and check them, and rename nothing.
 
-- `src/net/wire.ts` (browser): translates between the code's names and the wire's.
-- `worker/src/wire.ts` (relay): the wire's names and what the room keeps on each socket.
-
-| In the code | On the wire or in storage |
+| What | On the wire |
 |---|---|
-| role `phone-controller` | `role=remote` on the relay socket's address, `role: "remote"` in PeerJS metadata and on the room's sockets |
-| bind a PlayerControllerSlot | `{ t: "pair", remoteId }` |
-| unbind it | `{ t: "unpair" }` |
-| the phone controller's hello | `{ t: "remote-hello" }` |
-| `player.phoneControllerId`, `player.phoneControllerAvailable` | `remoteId`, `remoteOnline` |
-| an envelope from a phone controller | `remote: true` |
-| the phone link's key hash, registered with the room | `{ t: "join", remote }`, `{ t: "remote-key", hash }`, `remoteHash` on the player's socket |
-| the phone controllers in the room | `remotes` in the peers message |
-| the phone-as-controller page | `/remote?room=…&t=…#k=…` (`remote.html`) |
-| the phone's kept key | `sessionStorage` `dozer.remote.<room>` |
+| the phone-controller role | `role=phone-controller` on the relay socket's address, `role: "phone-controller"` in PeerJS metadata and on the room's sockets |
+| bind a PlayerControllerSlot | `{ t: "bind-phone-controller", phoneControllerId }` |
+| unbind it | `{ t: "unbind-phone-controller" }` |
+| the phone controller's hello | `{ t: "phone-controller-hello" }` |
+| a player's slot, and whether its phone controller is Available | `phoneControllerId`, `phoneControllerAvailable` on the player in `state` |
+| an envelope from a phone controller | `phoneController: true` |
+| the phone link's key hash, registered with the room | `{ t: "join", phoneController }`, `{ t: "phone-controller-key", hash }`; kept as `phoneControllerKeyHash` on the player's socket |
+| the phone controllers in the room | `phoneControllers` in the peers message |
+| the phone-as-controller page | `/phone?room=…&t=…#k=…` (`phone.html`) |
 
-`test/wirePin.test.ts` runs a fixed session through the real client and the real relay room and compares every address dialled, every message, the close codes and what the room stores with fixtures captured before the rename (`test/fixtures/`).
+Two things still say "remote":
+
+- **The phone's kept key** is in `sessionStorage` under `dozer.remote.<room>`. Stored data outlives a deploy, so the key keeps its name.
+- **The page's old address.** The Worker redirects `/remote` (with its query string) to `/phone`, so a QR code still on a screen, a link already shared or a phone tab left open gets to the page. The key is in the `#` fragment, which the browser carries across the redirect.
+
+The room keeps nothing in Durable Object storage. What it knows is on its sockets (their attachments), and a deploy closes every socket, so nothing written under the old names is ever read again.
+
+A page loaded before a deploy keeps its old script until it is reloaded. The relay and the PeerJS host refuse a connection whose role they don't know (the old `role=remote`), so an old phone page can never be taken for a player; reloading it fixes it.
+
+`test/wirePin.test.ts` runs a fixed session through the real client and the real relay room and compares every address dialled, every message, the close codes and what the room keeps on each socket with the fixtures in `test/fixtures/`. Change the wire only on purpose: record the fixtures again and say what changed.
 
 ## Tests
 
-`scripts/e2e-phone-controller.mjs` (relay and PeerJS) checks four things:
+`scripts/e2e-phone-controller.mjs` (relay and PeerJS) checks five things:
 1. A phone controller that connects before anyone is at the table never becomes host.
 2. Bob connects a phone from the lobby. The phone's synthetic motion does three things, all credited to Bob:
    - rolling 30° turns his chute, as seen on Alice's screen
@@ -85,3 +90,4 @@ The messages, addresses and stored names were written before this vocabulary, an
    - an upward jerk shakes the shelf
 3. The host leaves. Bob takes over, the shelf carries over intact, and his phone keeps dropping.
 4. **New link** makes the old phone link stop working.
+5. The page's old address, `/remote`, is redirected to `/phone` and the phone connects from it.

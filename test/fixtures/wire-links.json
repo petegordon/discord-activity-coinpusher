@@ -1,8 +1,8 @@
 {
   "made": {
-    "relay": "https://coins.housetandem.com/remote?room=AbC123&t=relay#k=c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
-    "peerjs": "https://coins.housetandem.com/remote?room=AbC123&t=peerjs#k=c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
-    "defaultOrigin": "https://coins.housetandem.com/remote?room=AbC123&t=relay#k=c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1"
+    "relay": "https://coins.housetandem.com/phone?room=AbC123&t=relay#k=c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+    "peerjs": "https://coins.housetandem.com/phone?room=AbC123&t=peerjs#k=c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+    "defaultOrigin": "https://coins.housetandem.com/phone?room=AbC123&t=relay#k=c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1"
   },
   "parsed": {
     "relay": {

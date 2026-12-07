@@ -7,21 +7,34 @@ import { FakeSim } from "./fakes";
 import { fakeCtx, FakeResponse, FakeSocket } from "./relayFakes";
 
 /**
- * Pins the wire. Old tabs stay open across a deploy, and the relay Worker
- * serves them all, so nothing that travels or is stored may change: message
- * types, JSON field names and their order, socket addresses, the phone link,
- * close codes, what the room keeps on each socket, the browser storage key.
+ * Pins the wire: message types, JSON field names and their order, socket
+ * addresses, the phone link, close codes, what the room keeps on each socket,
+ * and the browser storage key.
  *
  * Two fixed sessions (a player joins, connects a phone, the phone says hello,
  * aims, drops and shakes, the player makes a new link, then disconnects the
  * phone) run the real client against the real relay room, and against a
  * stand-in PeerJS network. Everything dialled and sent must equal the files in
- * test/fixtures/, which were captured from the code before the phone
- * controller rename (lab #176) and must never be regenerated to make a change
- * pass.
+ * test/fixtures/.
+ *
+ * The fixtures were recorded again, on purpose, when the wire names moved to
+ * the phone-controller vocabulary (controller lab #188): /phone,
+ * role "phone-controller", bind-phone-controller { phoneControllerId },
+ * unbind-phone-controller, phone-controller-hello, phone-controller-key,
+ * join { phoneController }, phoneControllerId and phoneControllerAvailable on
+ * a player, `phoneController` on an envelope, `phoneControllers` in the peers
+ * packet, and phoneControllerKeyHash on a player's socket. Nothing else in
+ * them changed. The browser storage key (dozer.remote.<room>) did not change:
+ * stored data outlives a deploy.
+ *
+ * A diff here means the wire changed. Every deploy updates the table, the
+ * phone page and the Worker together, so a change is allowed, but only a
+ * deliberate one: record the fixtures again (npx vitest run
+ * test/wirePin.test.ts -u) and say what changed and why. Don't record them
+ * again just to make this pass.
  */
 
-// The code's own names for these things: the only part of this file a rename touches.
+// The code's names for these things.
 const NAMES = {
   linkModule: "../src/phone-controller/link",
   phoneRole: "phone-controller" as const,
@@ -425,7 +438,7 @@ describe("the wire, pinned to what was deployed before the phone controller rena
     const storageKeys = Object.values(sources).flatMap((text) => text.match(/[`"']dozer\.[^`"']*[`"']/g) ?? []);
     const pinned = {
       made,
-      parsed: { relay: NAMES.parseLink(link)(made.relay), peerjs: NAMES.parseLink(link)(made.peerjs), noKey: NAMES.parseLink(link)(`${ORIGIN}/remote?room=AbC123`) },
+      parsed: { relay: NAMES.parseLink(link)(made.relay), peerjs: NAMES.parseLink(link)(made.peerjs), noKey: NAMES.parseLink(link)(`${ORIGIN}/phone?room=AbC123`) },
       storageKeys: [...new Set(storageKeys)].sort(),
     };
     await expect(JSON.stringify(pinned, null, 2) + "\n").toMatchFileSnapshot("./fixtures/wire-links.json");

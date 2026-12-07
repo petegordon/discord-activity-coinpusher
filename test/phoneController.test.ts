@@ -5,14 +5,16 @@ import { FakeSim, FakeTransport } from "./fakes";
 import { RelayTransport } from "../src/net/relay";
 import { Room } from "../src/net/room";
 import { motionVerdict, type MotionEnv } from "../src/platform/capabilities";
+import { FORMER_PHONE_CONTROLLER_PATH, phoneControllerKeyStorageKey, PHONE_CONTROLLER_PATH, readRole } from "../src/net/wire";
 import { splitPeers } from "../worker/src/peers";
+import { movedPhoneControllerPage } from "../worker/src/wire";
 import { DISCORD_ROOM_RE, discordRoom, roomTicket, verifyRoomTicket } from "../worker/src/roomTicket";
 
 const R1 = "0123456789abcdef";
 const R2 = "fedcba9876543210";
 const dropMsg: Msg = { t: "drop", aim: 0, power: 0.5, spin: 0 };
-const bind = (phoneControllerId: string): Msg => ({ t: "bind-player-controller-slot", phoneControllerId });
-const unbind: Msg = { t: "unbind-player-controller-slot" };
+const bind = (phoneControllerId: string): Msg => ({ t: "bind-phone-controller", phoneControllerId });
+const unbind: Msg = { t: "unbind-phone-controller" };
 
 function setupHost() {
   let id = 0;
@@ -88,7 +90,7 @@ describe("HostAuthority and PlayerControllerSlots", () => {
   });
 });
 
-const env = (from: string, msg: Msg, to: Target = "host", fromPhoneController?: boolean): Envelope => ({ from, to, msg, fromPhoneController });
+const env = (from: string, msg: Msg, to: Target = "host", phoneController?: boolean): Envelope => ({ from, to, msg, phoneController });
 
 function hostRoom() {
   const t = new FakeTransport();
@@ -178,7 +180,7 @@ describe("RelayTransport roles", () => {
     expect(ws.url).not.toContain("role=");
     ws.readyState = 1;
     ws.onopen?.();
-    ws.onmessage?.({ data: JSON.stringify({ type: "peers", ids: ["h", "a"], remotes: [R1] }) });
+    ws.onmessage?.({ data: JSON.stringify({ type: "peers", ids: ["h", "a"], phoneControllers: [R1] }) });
     await done;
     expect(relay.isHost).toBe(true);
     expect(peers.at(-1)).toEqual(["h", "a", R1]);
@@ -186,8 +188,7 @@ describe("RelayTransport roles", () => {
 
     const phone = new RelayTransport("ROOM", R1, "key", "/api", { role: "phone-controller" });
     void phone.connect();
-    // The wire's word for the role (src/net/wire.ts).
-    expect(FakeSocket.instances.at(-1)!.url).toContain("role=remote");
+    expect(FakeSocket.instances.at(-1)!.url).toContain("role=phone-controller");
     // A phone controller's key is never in the address; it goes in the first message.
     expect(FakeSocket.instances.at(-1)!.url).not.toContain("key");
     phone.close();
@@ -195,11 +196,10 @@ describe("RelayTransport roles", () => {
 });
 
 describe("relay host election", () => {
-  // "remote" is how a stored attachment spells a phone controller's role (worker/src/wire.ts).
-  const sock = (id: string, joinedAt: number, role?: "player" | "remote") => ({ att: { id, joinedAt, role } });
+  const sock = (id: string, joinedAt: number, role?: "player" | "phone-controller") => ({ att: { id, joinedAt, role } });
 
   it("never makes a phone controller the host, even if it connected first", () => {
-    const { players, phoneControllers } = splitPeers([sock("b", 3), sock(R1, 1, "remote"), sock("a", 2, "player")]);
+    const { players, phoneControllers } = splitPeers([sock("b", 3), sock(R1, 1, "phone-controller"), sock("a", 2, "player")]);
     expect(players.map((s) => s.att.id)).toEqual(["a", "b"]);
     expect(phoneControllers.map((s) => s.att.id)).toEqual([R1]);
   });
@@ -268,9 +268,49 @@ describe("phone links", () => {
     const { phoneControllerLink, parsePhoneControllerLink } = await import("../src/phone-controller/link");
     const key = "0123456789abcdef0123456789abcdef";
     const link = phoneControllerLink("d0123456789abcdef0123456789abc", "relay", key, "https://roulette.housetandem.com");
-    expect(link).toBe(`https://roulette.housetandem.com/remote?room=d0123456789abcdef0123456789abc&t=relay#k=${key}`);
+    expect(link).toBe(`https://roulette.housetandem.com/phone?room=d0123456789abcdef0123456789abc&t=relay#k=${key}`);
     expect(parsePhoneControllerLink(link)).toEqual({ room: "d0123456789abcdef0123456789abc", transport: "relay", key });
-    expect(parsePhoneControllerLink("https://x/remote?room=AB&t=peerjs#k=bad")).toEqual({ room: "AB", transport: "peerjs", key: null });
-    expect(parsePhoneControllerLink("https://x/remote")).toBeNull();
+    expect(parsePhoneControllerLink("https://x/phone?room=AB&t=peerjs#k=bad")).toEqual({ room: "AB", transport: "peerjs", key: null });
+    expect(parsePhoneControllerLink("https://x/phone")).toBeNull();
+  });
+});
+
+describe("wire names", () => {
+  it("says phone controller on the wire", () => {
+    expect(PHONE_CONTROLLER_PATH).toBe("/phone");
+    const bind: Msg = { t: "bind-phone-controller", phoneControllerId: R1 };
+    const unbind: Msg = { t: "unbind-phone-controller" };
+    const hello: Msg = { t: "phone-controller-hello" };
+    expect([bind.t, unbind.t, hello.t]).toEqual(["bind-phone-controller", "unbind-phone-controller", "phone-controller-hello"]);
+  });
+
+  it("keeps the phone's sessionStorage key, which outlives a deploy", () => {
+    expect(phoneControllerKeyStorageKey("ROOM")).toBe("dozer.remote.ROOM");
+  });
+
+  it("reads a missing role as a player and refuses one it doesn't know", () => {
+    expect(readRole(null)).toBe("player");
+    expect(readRole(undefined)).toBe("player");
+    expect(readRole("player")).toBe("player");
+    expect(readRole("phone-controller")).toBe("phone-controller");
+    expect(readRole("remote")).toBeNull(); // what a phone page loaded before the rename still says
+    expect(readRole("")).toBeNull();
+  });
+});
+
+describe("the phone controller page's old address", () => {
+  const moved = (href: string) => movedPhoneControllerPage(new URL(href));
+
+  it("is redirected to the new one with its query string", () => {
+    expect(FORMER_PHONE_CONTROLLER_PATH).toBe("/remote");
+    expect(moved("https://coins.housetandem.com/remote?room=AB12&t=relay")).toBe("https://coins.housetandem.com/phone?room=AB12&t=relay");
+    expect(moved("https://coins.housetandem.com/remote?room=AB12&t=peerjs&debug")).toBe("https://coins.housetandem.com/phone?room=AB12&t=peerjs&debug");
+    expect(moved("https://coins.housetandem.com/remote")).toBe("https://coins.housetandem.com/phone");
+    expect(moved("https://coins.housetandem.com/remote/?room=AB12")).toBe("https://coins.housetandem.com/phone?room=AB12");
+    expect(moved("https://coins.housetandem.com/remote.html?room=AB12")).toBe("https://coins.housetandem.com/phone?room=AB12");
+  });
+
+  it("is the only address redirected", () => {
+    for (const path of ["/", "/phone", "/remotes", "/remote/x", "/api/remote"]) expect(moved("https://coins.housetandem.com" + path)).toBeNull();
   });
 });

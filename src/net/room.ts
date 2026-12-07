@@ -131,13 +131,13 @@ export class Room {
    */
   bindPlayerControllerSlot(phoneControllerId: string, keyHash?: string) {
     if (keyHash) this.transport.registerPhoneControllerKey?.(keyHash);
-    this.request({ t: "bind-player-controller-slot", phoneControllerId });
+    this.request({ t: "bind-phone-controller", phoneControllerId });
   }
 
   /** Unbind our phone controller's PlayerControllerSlot. Its link stops working. */
   unbindPlayerControllerSlot() {
     this.transport.registerPhoneControllerKey?.(null);
-    this.request({ t: "unbind-player-controller-slot" });
+    this.request({ t: "unbind-phone-controller" });
   }
 
   /** The player an id belongs to: the player themselves, or the one whose phone controller it is. */
@@ -199,7 +199,7 @@ export class Room {
       return;
     }
     if (env.to === "host") {
-      if (this.authority) this.broadcast(this.authority.handle(env.from, msg, env.fromPhoneController === true));
+      if (this.authority) this.broadcast(this.authority.handle(env.from, msg, env.phoneController === true));
       return;
     }
     // Only the host broadcasts state and frames (transports enforce this too).

@@ -47,7 +47,7 @@ describe("relay: playtime reports", () => {
   it("doesn't count guests, phone controllers, junk, or a room without the account service", () => {
     const ht = fakeHt();
     expect(recordPlaytime(ht, guest, { s: 60 }, 10_000)).toBeNull();
-    expect(recordPlaytime(ht, { ...signedIn, role: "remote" }, { s: 60 }, 10_000)).toBeNull();
+    expect(recordPlaytime(ht, { ...signedIn, role: "phone-controller" }, { s: 60 }, 10_000)).toBeNull();
     expect(recordPlaytime(ht, signedIn, { s: "60" }, 10_000)).toBeNull();
     expect(recordPlaytime(ht, signedIn, { s: Number.NaN }, 10_000)).toBeNull();
     expect(recordPlaytime(ht, signedIn, {}, 10_000)).toBeNull();

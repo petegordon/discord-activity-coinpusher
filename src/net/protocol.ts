@@ -2,10 +2,9 @@ import type { GameState } from "../game/dozer";
 import type { Frame } from "../sim/frame";
 
 /**
- * The messages, as the code names them. Some are spelled differently on the
- * wire, which can't change: src/net/wire.ts is the one place that translates
- * (the transports call it), and the Worker reads the wire's own spelling
- * (worker/src/wire.ts).
+ * The messages. They are sent exactly as typed here: src/net/wire.ts packs
+ * them for each transport without renaming anything, and the Worker reads the
+ * same names (worker/src/wire.ts).
  */
 
 export type Player = {
@@ -44,9 +43,9 @@ export type Msg =
   /** player (or phone controller) → host: a shelf shake */
   | { t: "shake" }
   /** player → host: bind a PlayerControllerSlot for this phone controller to me, replacing any other */
-  | { t: "bind-player-controller-slot"; phoneControllerId: string }
+  | { t: "bind-phone-controller"; phoneControllerId: string }
   /** player → host: unbind my phone controller's PlayerControllerSlot */
-  | { t: "unbind-player-controller-slot" }
+  | { t: "unbind-phone-controller" }
   /** phone controller → host, on (re)connect: please send the current state */
   | { t: "phone-controller-hello" }
   /** relay → all (from "server", never a player): `playerId` just earned these achievements on their House Tandem account */
@@ -58,8 +57,8 @@ export type Target = "host" | "all";
  * Client → the relay room itself, never relayed to anyone.
  * join: the first message on every relay socket. A phone controller sends the
  *   key from its link (so it is never in the socket's address); a player sends
- *   its House Tandem session, if it has one, and the hash of the key in its
- *   current phone link, if any.
+ *   its House Tandem session, if it has one, and (as `phoneController`) the
+ *   hash of the key in its current phone link, if any.
  * phone-controller-key: a player made a new phone link (`hash`: SHA-256 of its
  *   key, hex) or unbound its phone controller (no hash). Only a phone
  *   controller presenting that key may join and play for them
@@ -69,24 +68,28 @@ export type Target = "host" | "all";
  *   House Tandem account; guests and phone controllers are ignored (worker/src/playtime.ts).
  */
 export type ServerMsg =
-  | { t: "join"; key?: string; ht?: string; phoneControllerKeyHash?: string }
+  | { t: "join"; key?: string; ht?: string; phoneController?: string }
   | { t: "phone-controller-key"; hash?: string }
   | { t: "playtime"; s: number };
 
 /**
- * `fromPhoneController` is set by the relay or the PeerJS host when the sender
+ * `phoneController` is set by the relay or the PeerJS host when the sender
  * connected as a phone controller. It is never taken from the sender.
  */
-export type Envelope = { from: string; to: Target; msg: Msg; fromPhoneController?: boolean };
+export type Envelope = { from: string; to: Target; msg: Msg; phoneController?: boolean };
 
-/** The only message type a non-host may broadcast; transports drop the rest. (Spelled the same on the wire.) */
+/** The only message type a non-host may broadcast; transports drop the rest. */
 export const CLIENT_BROADCASTS: ReadonlySet<string> = new Set(["aim"]);
 
-/** Cosmetic broadcasts that transports rate-limit per sender. (Spelled the same on the wire.) */
+/** Cosmetic broadcasts that transports rate-limit per sender. */
 export const THROTTLED = "aim";
 
 /** The relay speaks as this id; player ids are 16 hex chars, so no player can be it. */
 export const SERVER_ID = "server";
 
-/** What a connection is: a player's game, or a phone used as that player's controller. */
+/**
+ * What a connection is: a player's game, or a phone used as that player's
+ * controller. Sent as it is: in the relay socket's address (`?role=`, phone
+ * controllers only) and in PeerJS connection metadata.
+ */
 export type Role = "player" | "phone-controller";

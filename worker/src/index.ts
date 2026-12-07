@@ -6,17 +6,13 @@ import { CLOSE_TOO_MANY, clientAddress, newBucket, take, withinLimit, type Bucke
 import { loginIdOf, splitPeers } from "./peers";
 import { MAX_WAITING, phoneControllerIdOf, phoneControllerOwner, registration, reviewPhoneControllers } from "./phoneControllers";
 import {
-  bindRequestPhoneControllerId,
   CLOSE_NO_JOIN,
   CLOSE_NOT_LINKED,
   envPacket,
   isPhoneController,
-  isPhoneControllerAddress,
+  movedPhoneControllerPage,
   peersPacket,
-  phoneControllerKeyHashOf,
-  readServerMsg,
-  SERVER_MSG,
-  socketRole,
+  roleInAddress,
   withPhoneControllerKeyHash,
   type Attachment,
 } from "./wire";
@@ -103,10 +99,14 @@ export default {
       const id = url.searchParams.get("id") ?? "";
       if (!ROOM_RE.test(room) || !ID_RE.test(id)) return json({ error: "bad room or id" }, 400);
       if (!(await withinLimit(env.ROOM_RATE, clientAddress(req)))) return json({ error: "too many connections" }, 429);
+      // A role this version doesn't know comes from a page loaded before a deploy (a phone controller used to
+      // say "remote"). Refuse it: taken for a player, it could be picked as host. Reloading that page fixes it.
+      const role = roleInAddress(url);
+      if (!role) return json({ error: "bad role" }, 400);
       let userId: string | undefined;
       let loginId: number | null = null;
       // A phone controller shows the room its key in its first message (worker/src/phoneControllers.ts); nothing of it is in the address.
-      if (!isPhoneControllerAddress(url)) {
+      if (role === "player") {
         // The id must be derived from the caller's secret key, so nobody can join as (or kick) someone else.
         if (!(await verifyPlayerKey(id, url.searchParams.get("key")))) return json({ error: "bad key" }, 403);
         // Players in a Discord room need the ticket from /api/token.
@@ -129,6 +129,8 @@ export default {
     }
 
     if (url.pathname.startsWith("/api/")) return json({ error: "not found" }, 404);
+    const moved = movedPhoneControllerPage(url);
+    if (moved) return new Response(null, { status: 302, headers: { Location: moved } });
     if (RANGED_RE.test(url.pathname) && (req.method === "GET" || req.method === "HEAD")) return withRanges(req, env.ASSETS);
     return env.ASSETS.fetch(req);
   },
@@ -340,9 +342,9 @@ export class RelayRoom extends DurableObject<Env> {
   async fetch(req: Request): Promise<Response> {
     const url = new URL(req.url);
     const id = url.searchParams.get("id")!;
-    const role = socketRole(isPhoneControllerAddress(url));
+    const role = roleInAddress(url) ?? "player"; // the Worker's fetch has already refused an unknown role
 
-    if (isPhoneControllerAddress(url)) {
+    if (role === "phone-controller") {
       // Not part of the room until it has sent a key a player here registered (webSocketMessage).
       this.review();
       if (this.all().filter((s) => s.att.pending).length >= MAX_WAITING) return json({ error: "busy" }, 429);
@@ -403,8 +405,8 @@ export class RelayRoom extends DurableObject<Env> {
     const host = splitPeers(ordered).players[0];
     if (!host) return;
     // A player binds a slot only for the phone controller whose key they registered.
-    const bind = to === "host" && !isPhoneController(sender) ? bindRequestPhoneControllerId(msg) : undefined;
-    const registered = phoneControllerKeyHashOf(sender);
+    const bind = to === "host" && !isPhoneController(sender) && msg.t === "bind-phone-controller" ? (msg as { phoneControllerId?: unknown }) : undefined;
+    const registered = sender.phoneControllerKeyHash;
     if (bind && (!registered || phoneControllerIdOf(registered) !== bind.phoneControllerId)) return;
     const out = envPacket(sender.id, to, msg, isPhoneController(sender));
     try {
@@ -427,7 +429,7 @@ export class RelayRoom extends DurableObject<Env> {
    */
   private async admitPhoneController(ws: WebSocket, msg: unknown) {
     const m = msg as { t?: unknown; key?: unknown } | undefined;
-    const key = m && m.t === SERVER_MSG.join && typeof m.key === "string" && KEY_RE.test(m.key) ? m.key : null;
+    const key = m && m.t === "join" && typeof m.key === "string" && KEY_RE.test(m.key) ? m.key : null;
     const hash = key ? await keyHash(key) : null;
     const att = ws.deserializeAttachment() as Attachment;
     if (!att?.pending) return;
@@ -439,26 +441,27 @@ export class RelayRoom extends DurableObject<Env> {
     // The same phone controller reconnecting replaces its old socket.
     for (const other of this.ctx.getWebSockets(att.id)) if (other !== ws) other.close(4000, "replaced");
     const joinedAt = Math.max(Date.now(), ...this.sockets(ws).map((s) => s.att.joinedAt + 1));
-    ws.serializeAttachment({ id: att.id, joinedAt, role: socketRole(true), keyHash: hash, ...found } satisfies Attachment);
+    ws.serializeAttachment({ id: att.id, joinedAt, role: "phone-controller", keyHash: hash, ...found } satisfies Attachment);
     this.broadcastPeers();
   }
 
   /** A message for the room itself (`to: "server"`), never relayed: see ServerMsg in src/net/protocol.ts. */
   private async fromClient(ws: WebSocket, sender: Attachment, msg: unknown) {
     if (isPhoneController(sender) || !msg || typeof msg !== "object") return;
-    const m = readServerMsg(msg);
-    if (m.t === SERVER_MSG.playtime) {
+    // A ServerMsg (src/net/protocol.ts), unchecked.
+    const m = msg as { t?: unknown; key?: unknown; ht?: unknown; hash?: unknown; s?: unknown; phoneController?: unknown };
+    if (m.t === "playtime") {
       // Time in game for the sender's verified account.
       const att = recordPlaytime(this.env.HT, sender, m, Date.now(), (p) => this.ctx.waitUntil(p), (...a) => console.warn(...a));
       if (att) ws.serializeAttachment(att);
       return;
     }
-    if (m.t === SERVER_MSG.phoneControllerKey) {
+    if (m.t === "phone-controller-key") {
       this.register(ws, sender, m.hash);
       return;
     }
-    if (m.t !== SERVER_MSG.join || sender.joined) return;
-    this.register(ws, { ...sender, joined: true }, m.phoneControllerKeyHash, true);
+    if (m.t !== "join" || sender.joined) return;
+    this.register(ws, { ...sender, joined: true }, m.phoneController, true);
     // A web player's House Tandem session: until the account service has confirmed it, this socket is a guest.
     if (!sender.web || sender.userId || typeof m.ht !== "string") return;
     const user = await verifyWebSession(this.env, m.ht);

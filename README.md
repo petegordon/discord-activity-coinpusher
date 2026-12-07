@@ -114,9 +114,9 @@ src/
   game/                   rules and numbers, the pure game reducer (dozer.ts), host authority (shakes, tilt, frames)
   sim/                    Rapier shelf (host only), the packed frame format, prize sizes
   input/                  roll-to-aim, flick and shake detection, pointer and keyboard fallback
-  net/                    protocol, the wire's own names (wire.ts), transports (PeerJS, relay), room coordination and the host's physics loop
+  net/                    protocol, how it is packed and checked (wire.ts), transports (PeerJS, relay), room coordination and the host's physics loop
   platform/               environment, identity/rooms, Discord SDK, motion detection
-  phone-controller/       the 📱 phone-as-controller page (remote.html, served at /remote)
+  phone-controller/       the 📱 phone-as-controller page (phone.html, served at /phone; the Worker redirects the old /remote)
   render/scene.ts         Three.js cabinet, coins (instanced), prizes, chutes; blends between frames
 worker/src/               Worker: assets, /api/token, /api/ice, RelayRoom Durable Object, Discord room tickets
 test/                     Vitest unit tests

@@ -28,8 +28,8 @@ export class FakeSocket {
     this.readyState = 2;
     this.closed = { code, reason };
   }
-  /** Everything the room sent this socket, parsed, in the wire's own names (`remotes`: the phone controllers; worker/src/wire.ts). */
-  get got(): { type: string; ids?: string[]; remotes?: string[]; accounts?: Record<string, string>; env?: { from: string; msg: { t: string } & Record<string, unknown> } }[] {
+  /** Everything the room sent this socket, parsed (worker/src/wire.ts). */
+  get got(): { type: string; ids?: string[]; phoneControllers?: string[]; accounts?: Record<string, string>; env?: { from: string; msg: { t: string } & Record<string, unknown> } }[] {
     return this.sent.map((d) => JSON.parse(d));
   }
 }
@@ -37,12 +37,14 @@ export class FakeSocket {
 export class FakeResponse {
   status: number;
   webSocket?: FakeSocket;
+  headers: Headers;
   constructor(
     private body: string | null = null,
-    init: { status?: number; webSocket?: FakeSocket } = {},
+    init: { status?: number; webSocket?: FakeSocket; headers?: Record<string, string> } = {},
   ) {
     this.status = init.status ?? 200;
     this.webSocket = init.webSocket;
+    this.headers = new Headers(init.headers);
   }
   get ok() {
     return this.status >= 200 && this.status < 300;
@@ -106,7 +108,7 @@ export function driver(room: RoomLike, ctx: ReturnType<typeof fakeCtx>, roomName
     /** Open a socket; returns the room's end of it, or the refusal's status. */
     async connect(id: string, role: "player" | "phone-controller" = "player", headers: Record<string, string> = {}): Promise<FakeSocket | number> {
       const before = ctx.sockets.length;
-      const res = (await room.fetch(new Request(`https://x/api/relay/${roomName}?id=${id}${role === "phone-controller" ? "&role=remote" : ""}`, { headers }))) as FakeResponse;
+      const res = (await room.fetch(new Request(`https://x/api/relay/${roomName}?id=${id}${role === "phone-controller" ? "&role=phone-controller" : ""}`, { headers }))) as FakeResponse;
       return res.status === 101 && ctx.sockets.length > before ? ctx.sockets.at(-1)! : res.status;
     },
     say: (ws: FakeSocket, body: unknown) => room.webSocketMessage(ws as never, typeof body === "string" ? body : JSON.stringify(body)),

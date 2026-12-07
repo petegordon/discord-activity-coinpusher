@@ -1,6 +1,6 @@
 import type { Msg, Role, ServerMsg, Target } from "./protocol";
 import { Emitter, type Transport, type TransportEvents } from "./transport";
-import { CLOSE_NOT_LINKED, readRelayPacket, RELAY_ROLE_PARAM, relayPacket, serverPacket, wireRole } from "./wire";
+import { CLOSE_NOT_LINKED, readRelayPacket, RELAY_ROLE_PARAM, relayPacket, serverPacket } from "./wire";
 
 /** Also how the relay spots a dead host: see STALE_MS in the Worker. */
 const PING_MS = 5_000;
@@ -82,7 +82,7 @@ export class RelayTransport implements Transport {
     const base = new URL(`${this.apiBase}/relay/${encodeURIComponent(this.roomId)}`, location.href);
     base.protocol = base.protocol === "https:" ? "wss:" : "ws:";
     base.searchParams.set("id", this.selfId);
-    if (this.options.role === "phone-controller") base.searchParams.set(RELAY_ROLE_PARAM, wireRole(this.options.role));
+    if (this.options.role === "phone-controller") base.searchParams.set(RELAY_ROLE_PARAM, this.options.role);
     else base.searchParams.set("key", this.key);
     if (this.ticket) base.searchParams.set("ticket", this.ticket);
     return base.toString();
@@ -91,7 +91,7 @@ export class RelayTransport implements Transport {
   /** The first message on every socket. */
   private join(): ServerMsg {
     if (this.options.role === "phone-controller") return { t: "join", key: this.key };
-    return { t: "join", ...(this.options.ht ? { ht: this.options.ht } : {}), ...(this.phoneControllerKeyHash ? { phoneControllerKeyHash: this.phoneControllerKeyHash } : {}) };
+    return { t: "join", ...(this.options.ht ? { ht: this.options.ht } : {}), ...(this.phoneControllerKeyHash ? { phoneController: this.phoneControllerKeyHash } : {}) };
   }
 
   private open(resolve?: () => void, reject?: (e: Error) => void) {
@@ -120,7 +120,7 @@ export class RelayTransport implements Transport {
       const d = readRelayPacket(data);
       if (d?.type === "peers") {
         this.refusals = 0;
-        this.onPeers(d.playerIds, d.phoneControllerIds, accountMap(d.accounts));
+        this.onPeers(d.ids, d.phoneControllers, accountMap(d.accounts));
         if (!this.connectedOnce) {
           this.connectedOnce = true;
           resolve?.();

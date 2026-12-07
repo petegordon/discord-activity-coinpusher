@@ -451,9 +451,9 @@ export class HostAuthority {
         return this.drop(from, msg.aim, msg.power, msg.spin);
       case "shake":
         return this.shake(from);
-      case "bind-player-controller-slot":
+      case "bind-phone-controller":
         return this.bindPlayerControllerSlot(from, msg.phoneControllerId);
-      case "unbind-player-controller-slot":
+      case "unbind-phone-controller":
         return this.unbindPlayerControllerSlot(from);
       default:
         return [];

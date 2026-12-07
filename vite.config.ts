@@ -23,8 +23,8 @@ export default defineConfig({
     target: "es2022",
     // Rapier (physics, host only, loaded on demand) is ~4 MB.
     chunkSizeWarningLimit: 5000,
-    // The machine, and the phone-as-controller page (PHONE-CONTROLLER.md). It stays remote.html,
-    // served at /remote: QR codes and shared links point there (src/net/wire.ts).
-    rollupOptions: { input: { main: "index.html", phoneController: "remote.html" } },
+    // The machine, and the phone-as-controller page (PHONE-CONTROLLER.md). phone.html is named for its
+    // address: the static files serve it at /phone, where QR codes and links point (src/net/wire.ts).
+    rollupOptions: { input: { main: "index.html", "phone-controller": "phone.html" } },
   },
 });

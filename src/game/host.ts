@@ -42,7 +42,7 @@ const KEYFRAME_EVERY = 30;
 const SHAKE_COOLDOWN_MS = 450;
 const MAX_NAME = 24;
 /** Ids are 16 hex chars (see identityKey.ts). */
-const REMOTE_ID_RE = /^[0-9a-f]{16}$/;
+const PHONE_CONTROLLER_ID_RE = /^[0-9a-f]{16}$/;
 
 /** The parts of the physics (src/sim/world.ts) the host drives. Tests use a fake. */
 export interface Sim {
@@ -357,27 +357,32 @@ export class HostAuthority {
     };
   }
 
-  /** Make `remoteId` the player's phone remote. A remote belongs to one player at a time. */
-  pair(from: string, remoteId: unknown): Msg[] {
+  /**
+   * Bind a PlayerControllerSlot: the phone controller `phoneControllerId` to the
+   * player `from`. A controller is in at most one slot, and here a player has at
+   * most one phone, so any slot either of them was in is unbound first.
+   */
+  bindPlayerControllerSlot(from: string, phoneControllerId: unknown): Msg[] {
     const player = this.players.find((p) => p.id === from);
-    if (!player || typeof remoteId !== "string" || !REMOTE_ID_RE.test(remoteId)) return [];
-    if (this.players.some((p) => p.id === remoteId)) return [];
+    if (!player || typeof phoneControllerId !== "string" || !PHONE_CONTROLLER_ID_RE.test(phoneControllerId)) return [];
+    if (this.players.some((p) => p.id === phoneControllerId)) return [];
     for (const p of this.players) {
-      if (p.remoteId === remoteId) {
-        delete p.remoteId;
-        delete p.remoteOnline;
+      if (p.phoneControllerId === phoneControllerId) {
+        delete p.phoneControllerId;
+        delete p.phoneControllerAvailable;
       }
     }
-    player.remoteId = remoteId;
-    player.remoteOnline = false;
+    player.phoneControllerId = phoneControllerId;
+    player.phoneControllerAvailable = false;
     return [this.state()];
   }
 
-  unpair(from: string): Msg[] {
+  /** Unbind the player's phone controller's PlayerControllerSlot, if there is one. */
+  unbindPlayerControllerSlot(from: string): Msg[] {
     const player = this.players.find((p) => p.id === from);
-    if (!player?.remoteId) return [];
-    delete player.remoteId;
-    delete player.remoteOnline;
+    if (!player?.phoneControllerId) return [];
+    delete player.phoneControllerId;
+    delete player.phoneControllerAvailable;
     return [this.state()];
   }
 
@@ -403,40 +408,40 @@ export class HostAuthority {
     return true;
   }
 
-  /** Called with everyone connected; updates the 📱 badges. */
-  remotesOnline(connected: Set<string>): Msg[] {
+  /** Called with everyone connected: which bound phone controllers are Available. Updates the 📱 badges. */
+  phoneControllersAvailable(connected: Set<string>): Msg[] {
     let changed = false;
     for (const p of this.players) {
-      if (!p.remoteId) continue;
-      const online = connected.has(p.remoteId);
-      if (p.remoteOnline !== online) {
-        p.remoteOnline = online;
+      if (!p.phoneControllerId) continue;
+      const available = connected.has(p.phoneControllerId);
+      if (p.phoneControllerAvailable !== available) {
+        p.phoneControllerAvailable = available;
         changed = true;
       }
     }
     return changed ? [this.state()] : [];
   }
 
-  /** The player a phone remote plays for. */
-  ownerOf(remoteId: string): Player | undefined {
-    return this.players.find((p) => p.remoteId === remoteId);
+  /** The player whose PlayerControllerSlot holds this phone controller. */
+  playerOfPhoneController(phoneControllerId: string): Player | undefined {
+    return this.players.find((p) => p.phoneControllerId === phoneControllerId);
   }
 
   /**
    * Requests addressed to the host. Broadcast-only messages are ignored.
-   * A phone remote (`remote`, set by the transport) may only ask for the
-   * state, drop and shake for the player it's paired with.
+   * A phone controller (`fromPhoneController`, set by the transport) may only
+   * ask for the state, drop and shake for the player whose slot holds it.
    */
-  handle(from: string, msg: Msg, remote = false): Msg[] {
-    if (remote) {
-      if (msg.t === "remote-hello") {
+  handle(from: string, msg: Msg, fromPhoneController = false): Msg[] {
+    if (fromPhoneController) {
+      if (msg.t === "phone-controller-hello") {
         this.forceKey = true;
         return [this.state()];
       }
-      const owner = this.ownerOf(from);
-      if (!owner) return [];
-      if (msg.t === "drop") return this.drop(owner.id, msg.aim, msg.power, msg.spin);
-      if (msg.t === "shake") return this.shake(owner.id);
+      const player = this.playerOfPhoneController(from);
+      if (!player) return [];
+      if (msg.t === "drop") return this.drop(player.id, msg.aim, msg.power, msg.spin);
+      if (msg.t === "shake") return this.shake(player.id);
       return [];
     }
     switch (msg.t) {
@@ -446,10 +451,10 @@ export class HostAuthority {
         return this.drop(from, msg.aim, msg.power, msg.spin);
       case "shake":
         return this.shake(from);
-      case "pair":
-        return this.pair(from, msg.remoteId);
-      case "unpair":
-        return this.unpair(from);
+      case "bind-player-controller-slot":
+        return this.bindPlayerControllerSlot(from, msg.phoneControllerId);
+      case "unbind-player-controller-slot":
+        return this.unbindPlayerControllerSlot(from);
       default:
         return [];
     }

@@ -32,10 +32,11 @@ export type UIHandlers = {
   enableMotion: () => void;
   toggleMute: () => boolean;
   copyInvite: () => Promise<void>;
-  /** Open the phone-remote sheet (📱). */
-  openRemote: () => void;
-  remoteNewLink: () => void;
-  remoteUnpair: () => void;
+  /** Open the phone-as-controller sheet (📱). */
+  openPhoneSheet: () => void;
+  newPhoneLink: () => void;
+  /** Unbind the phone controller's PlayerControllerSlot; its link stops working. */
+  disconnectPhone: () => void;
   /** Standalone web: sign in with Discord through House Tandem / sign out. */
   signIn: () => void;
   signOut: () => void;
@@ -44,19 +45,21 @@ export type UIHandlers = {
 /** The lobby's account line on the standalone web version. */
 export type AccountView = { signedIn: false } | { signedIn: true; name: string; avatar?: string };
 
-/** The pairing sheet's contents. See PHONE-REMOTE.md. */
-export type PairView = {
+/** The phone-as-controller sheet's contents. See PHONE-CONTROLLER.md. */
+export type PhoneSheetView = {
   link: string;
   qrSvg: string;
   why: string;
-  paired: boolean;
-  online: boolean;
+  /** A PlayerControllerSlot binds this link's phone controller to us. */
+  bound: boolean;
+  /** That phone controller is Available: its page is open and connected. */
+  available: boolean;
 };
 
 /**
  * What the pad shows:
  * - "play": yours to aim and drop (`motion` says which gestures)
- * - "phone": your paired phone plays; the pad explains
+ * - "phone": your phone controller plays; the pad explains
  * - "empty": out of coins
  * - "locked": TILT
  * - "hidden": no game on
@@ -97,18 +100,18 @@ export class UI {
       }
       setTimeout(() => (btn.textContent = "Copy invite"), 1600);
     });
-    $("remote-btn").addEventListener("click", () => handlers.openRemote());
-    $("use-phone").addEventListener("click", () => handlers.openRemote());
-    $("lobby-phone").addEventListener("click", () => handlers.openRemote());
+    $("phone-controller-btn").addEventListener("click", () => handlers.openPhoneSheet());
+    $("use-phone").addEventListener("click", () => handlers.openPhoneSheet());
+    $("lobby-phone").addEventListener("click", () => handlers.openPhoneSheet());
     // <uf-signin> (the shared House Tandem button) says which sign-in was picked; Discord is the only one here.
     $("ht-signin").addEventListener("uf-signin", () => handlers.signIn());
     $("ht-signout").addEventListener("click", () => handlers.signOut());
     document.getElementById("name-signin")?.addEventListener("uf-signin", () => handlers.signIn());
-    $("pair-new").addEventListener("click", () => handlers.remoteNewLink());
-    $("pair-unpair").addEventListener("click", () => handlers.remoteUnpair());
-    $("pair-close").addEventListener("click", () => this.hidePair());
-    $("pair").addEventListener("click", (e) => e.target === $("pair") && this.hidePair());
-    $("pair-copy").addEventListener("click", () => this.copyPairLink());
+    $("phone-sheet-new").addEventListener("click", () => handlers.newPhoneLink());
+    $("phone-sheet-disconnect").addEventListener("click", () => handlers.disconnectPhone());
+    $("phone-sheet-close").addEventListener("click", () => this.hidePhoneSheet());
+    $("phone-sheet").addEventListener("click", (e) => e.target === $("phone-sheet") && this.hidePhoneSheet());
+    $("phone-sheet-copy").addEventListener("click", () => this.copyPhoneLink());
   }
 
   askName(initial: string): Promise<string> {
@@ -195,9 +198,9 @@ export class UI {
           const li = el("li", { className: "player" + (playing && coins === 0 ? " out" : "") });
           li.style.setProperty("--pc", p.color);
           li.append(avatar(p), el("span", { className: "name", text: p.id === selfId ? `${p.name} (you)` : p.name }));
-          if (p.remoteId) {
-            const badge = el("span", { className: "remote-badge" + (p.remoteOnline ? " online" : ""), text: "📱" });
-            badge.title = p.remoteOnline ? "Playing with their phone" : "Phone remote offline";
+          if (p.phoneControllerId) {
+            const badge = el("span", { className: "phone-controller-badge" + (p.phoneControllerAvailable ? " available" : ""), text: "📱" });
+            badge.title = p.phoneControllerAvailable ? "Phone controller connected" : "Phone controller not connected";
             li.append(badge);
           }
           if (game.phase !== "lobby") li.append(el("span", { className: "score", text: String(coins) }), el("span", { className: "coin-icon small", text: "" }));
@@ -243,7 +246,7 @@ export class UI {
     $("hud").classList.toggle("locked", locked);
   }
 
-  setZone(state: ZoneState, opts: { color?: string; motion?: boolean; phoneOnline?: boolean; why?: string } = {}) {
+  setZone(state: ZoneState, opts: { color?: string; motion?: boolean; phoneControllerAvailable?: boolean; why?: string } = {}) {
     const zone = this.zone;
     zone.hidden = state === "hidden";
     zone.className = `zone ${state}`;
@@ -257,8 +260,8 @@ export class UI {
         ? "Hold here, roll your wrist to aim, flick to drop. Let go and jerk up to shake."
         : "Drag sideways to aim, let go to drop (swipe up to throw further). Keys: ← → Space S";
     } else if (state === "phone") {
-      title.textContent = opts.phoneOnline ? "PLAY WITH YOUR PHONE" : "YOUR CHUTE";
-      sub.textContent = opts.phoneOnline ? "Roll it to aim, flick to drop, jerk it up to shake" : (opts.why ?? "");
+      title.textContent = opts.phoneControllerAvailable ? "PLAY WITH YOUR PHONE" : "YOUR CHUTE";
+      sub.textContent = opts.phoneControllerAvailable ? "Roll it to aim, flick to drop, jerk it up to shake" : (opts.why ?? "");
     } else if (state === "empty") {
       title.textContent = "OUT OF COINS";
       sub.textContent = "Coins pushed into the tray in front of your chute come back to you. Keep shaking!";
@@ -276,43 +279,43 @@ export class UI {
     $("enable-motion").hidden = !show;
   }
 
-  showRemoteButton(show: boolean) {
-    $("remote-btn").hidden = !show;
+  showPhoneControllerButton(show: boolean) {
+    $("phone-controller-btn").hidden = !show;
   }
 
-  /** Offer pairing up front in the lobby where there's no motion. */
+  /** Offer phone as controller up front in the lobby where there's no motion. */
   showLobbyPhone(show: boolean) {
     $("lobby-phone").hidden = !show;
   }
 
-  get pairOpen() {
-    return !$("pair").hidden;
+  get phoneSheetOpen() {
+    return !$("phone-sheet").hidden;
   }
 
-  showPair(v: PairView) {
-    $("pair-why").textContent = v.why;
+  showPhoneSheet(v: PhoneSheetView) {
+    $("phone-sheet-why").textContent = v.why;
     // uqr renders a plain <svg> of rects from our own link; nothing user-supplied.
-    $("pair-qr").innerHTML = v.qrSvg;
-    $("pair-link").textContent = v.link;
-    $("pair-unpair").hidden = !v.paired;
-    const status = $("pair-status");
-    status.textContent = v.online ? "✅ Phone connected. Play with it!" : "Waiting for your phone… Scan the code with its camera.";
-    status.classList.toggle("ok", v.online);
-    $("pair").hidden = false;
+    $("phone-sheet-qr").innerHTML = v.qrSvg;
+    $("phone-sheet-link").textContent = v.link;
+    $("phone-sheet-disconnect").hidden = !v.bound;
+    const status = $("phone-sheet-status");
+    status.textContent = v.available ? "✅ Phone controller connected. Play with it!" : "Waiting for your phone… Scan the code with its camera.";
+    status.classList.toggle("ok", v.available);
+    $("phone-sheet").hidden = false;
   }
 
-  openPair() {
-    $("pair").hidden = false;
+  openPhoneSheet() {
+    $("phone-sheet").hidden = false;
   }
 
-  hidePair() {
-    $("pair").hidden = true;
+  hidePhoneSheet() {
+    $("phone-sheet").hidden = true;
   }
 
   /** The clipboard is blocked in the Discord iframe; fall back to selecting the link for a manual copy. */
-  private async copyPairLink() {
-    const link = $("pair-link");
-    const btn = $("pair-copy");
+  private async copyPhoneLink() {
+    const link = $("phone-sheet-link");
+    const btn = $("phone-sheet-copy");
     try {
       await navigator.clipboard.writeText(link.textContent ?? "");
       btn.textContent = "Copied!";

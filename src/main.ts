@@ -16,7 +16,7 @@ import { apiBase, debug, inDiscord, transportChoice } from "./platform/env";
 import { inviteLink, standaloneRoom, storedName, storeName } from "./platform/identity";
 import { beginSignIn, signOut, webSession, type HtSession } from "./platform/houseTandem";
 import { createPlaytime } from "./platform/playtime";
-import { remoteLink } from "./remote/link";
+import { phoneControllerLink } from "./phone-controller/link";
 import { DozerScene } from "./render/scene";
 import type { Frame } from "./sim/frame";
 import { UI } from "./ui";
@@ -24,8 +24,8 @@ import { UI } from "./ui";
 /** Time in game stops counting after this long with no input and no coin of ours (housetandem-web #37). */
 const PLAYTIME_IDLE_MS = 3 * 60_000;
 
-/** Don't re-send a pairing the host hasn't reflected yet more often than this. */
-const REPAIR_MS = 3_000;
+/** Don't re-send a slot binding the host hasn't reflected yet more often than this. */
+const REBIND_MS = 3_000;
 
 async function boot() {
   const audio = new CoinAudio();
@@ -34,8 +34,8 @@ async function boot() {
   let room: Room | null = null;
   let controller: CoinController | null = null;
   let discord: DiscordSession | null = null;
-  /** Our phone remote's identity, once the 📱 sheet has been opened. */
-  let remote: { id: string; key: string; hash: string; sentAt: number } | null = null;
+  /** Our phone controller's identity (the one our phone link is for), once the 📱 sheet has been opened. */
+  let phoneController: { id: string; key: string; hash: string; sentAt: number } | null = null;
 
   const ui = new UI(
     {
@@ -54,12 +54,12 @@ async function boot() {
         return audio.muted;
       },
       copyInvite: () => navigator.clipboard.writeText(inviteLink(roomId, transportKind)),
-      openRemote: () => void openRemote(false),
-      remoteNewLink: () => void openRemote(true),
-      remoteUnpair: () => {
-        room?.unpair();
-        remote = null;
-        ui.hidePair();
+      openPhoneSheet: () => void openPhoneSheet(false),
+      newPhoneLink: () => void openPhoneSheet(true),
+      disconnectPhone: () => {
+        room?.unbindPlayerControllerSlot();
+        phoneController = null;
+        ui.hidePhoneSheet();
       },
       signIn: () => {
         beginSignIn().catch((e: Error) => ui.hint(e.message));
@@ -137,11 +137,11 @@ async function boot() {
   const me = () => players.find((p) => p.id === self.id);
   const playing = () => game.phase === "playing";
   const myCoins = () => game.coins[self.id] ?? 0;
-  /** Our paired phone is connected to the table right now. */
-  const remoteOnline = () => !!remote && me()?.remoteId === remote.id && !!me()?.remoteOnline;
-  let remoteWasOnline = false;
+  /** Our phone controller is bound to us and Available (connected to the table) right now. */
+  const phoneControllerAvailable = () => !!phoneController && me()?.phoneControllerId === phoneController.id && !!me()?.phoneControllerAvailable;
+  let phoneControllerWasAvailable = false;
 
-  function remoteWhy() {
+  function phoneSheetWhy() {
     // On Discord mobile the same phone can't be the table and the controller (leaving Discord drops the table), so ask for a second device.
     if (inDiscord && discord?.mobile) {
       return "Discord doesn't let Activities read motion sensors. Scan this with a second phone or tablet to aim, flick and shake with it, or drag on the pad here.";
@@ -153,37 +153,40 @@ async function boot() {
     return "Scan this with another phone to play with it, handy with this device on a stand.";
   }
 
-  function paintPair() {
-    if (!remote || !ui.pairOpen) return;
-    const link = remoteLink(roomId, transportKind, remote.key);
-    ui.showPair({
+  function paintPhoneSheet() {
+    if (!phoneController || !ui.phoneSheetOpen) return;
+    const link = phoneControllerLink(roomId, transportKind, phoneController.key);
+    ui.showPhoneSheet({
       link,
       qrSvg: renderSVG(link, { ecc: "M", border: 1 }),
-      why: remoteWhy(),
-      paired: me()?.remoteId === remote.id,
-      online: remoteOnline(),
+      why: phoneSheetWhy(),
+      bound: me()?.phoneControllerId === phoneController.id,
+      available: phoneControllerAvailable(),
     });
   }
 
-  /** Show the 📱 sheet, pairing a new remote first if we have none (or `fresh` asks for a new link). */
-  async function openRemote(fresh: boolean) {
+  /**
+   * Show the 📱 sheet. With no phone controller yet (or `fresh` asking for a new link), first make
+   * one and bind its PlayerControllerSlot to us: the phone that opens the link plays for us.
+   */
+  async function openPhoneSheet(fresh: boolean) {
     if (!room) return;
-    if (fresh || !remote) {
+    if (fresh || !phoneController) {
       const { id, key } = await newIdentity();
       const hash = await keyHash(key);
-      remote = { id, key, hash, sentAt: Date.now() };
-      room.pair(id, hash);
+      phoneController = { id, key, hash, sentAt: Date.now() };
+      room.bindPlayerControllerSlot(id, hash);
     }
-    ui.openPair();
-    paintPair();
+    ui.openPhoneSheet();
+    paintPhoneSheet();
   }
 
-  /** The host may have lost our pairing (e.g. we were dropped and rejoined); quietly re-send it. */
-  function keepPaired() {
+  /** The host may have lost our slot (e.g. we were dropped and rejoined); quietly bind it again. */
+  function keepSlotBound() {
     const mine = me();
-    if (!remote || !mine || mine.remoteId === remote.id || Date.now() - remote.sentAt < REPAIR_MS) return;
-    remote.sentAt = Date.now();
-    r.pair(remote.id, remote.hash);
+    if (!phoneController || !mine || mine.phoneControllerId === phoneController.id || Date.now() - phoneController.sentAt < REBIND_MS) return;
+    phoneController.sentAt = Date.now();
+    r.bindPlayerControllerSlot(phoneController.id, phoneController.hash);
   }
 
   function shake() {
@@ -194,13 +197,13 @@ async function boot() {
 
   function refresh() {
     ui.render({ players, game, selfId: self.id, hostId: r.hostId, isHost: r.isHost });
-    const phone = remoteOnline();
+    const phone = phoneControllerAvailable();
     controller?.setEnabled(playing() && !locked && !phone);
     ui.showLobbyPhone(!!controller?.motionOff && !phone);
     const color = me()?.color;
     if (!playing()) ui.setZone("hidden");
     else if (locked) ui.setZone("locked", { color });
-    else if (phone) ui.setZone("phone", { color, phoneOnline: true });
+    else if (phone) ui.setZone("phone", { color, phoneControllerAvailable: true });
     else if (myCoins() === 0) ui.setZone("empty", { color });
     else ui.setZone("play", { color, motion: controller?.motion === "active" });
     // No motion here (Discord, desktops): offer the phone. The pad still works by dragging.
@@ -233,7 +236,7 @@ async function boot() {
     const mine = game.order.indexOf(self.id);
     let wonHere = 0;
     for (const e of f.events) {
-      // Our own coins and shakes count as play, also when they come from our phone remote.
+      // Our own coins and shakes count as play, also when they come from our phone controller.
       if ((e.k === "drop" && e.by === self.id) || (e.k === "shake" && e.by.includes(self.id))) playtime?.noteActivity();
       switch (e.k) {
         case "drop":
@@ -287,14 +290,14 @@ async function boot() {
     players = p;
     game = g;
     scene.setPlayers(g.order.map((id) => players.find((x) => x.id === id)).filter((x): x is Player => !!x));
-    keepPaired();
-    const online = remoteOnline();
-    if (online !== remoteWasOnline) {
-      ui.hint(online ? "📱 Phone connected. Play with it!" : "📱 Phone disconnected");
-      if (online && ui.pairOpen) setTimeout(() => ui.hidePair(), 1200);
+    keepSlotBound();
+    const available = phoneControllerAvailable();
+    if (available !== phoneControllerWasAvailable) {
+      ui.hint(available ? "📱 Phone controller connected. Play with it!" : "📱 Phone controller disconnected");
+      if (available && ui.phoneSheetOpen) setTimeout(() => ui.hidePhoneSheet(), 1200);
     }
-    remoteWasOnline = online;
-    paintPair();
+    phoneControllerWasAvailable = available;
+    paintPhoneSheet();
     refresh();
   });
 
@@ -310,7 +313,7 @@ async function boot() {
   });
 
   r.on("aim", (player, aim) => {
-    if (player !== self.id || remoteOnline()) scene.setAim(player, aim);
+    if (player !== self.id || phoneControllerAvailable()) scene.setAim(player, aim);
   });
 
   r.on("achievement", (playerId, ids) => {
@@ -320,7 +323,7 @@ async function boot() {
     }
   });
   r.on("role", () => refresh());
-  r.on("status", (s) => ui.showRemoteButton(s.kind === "connected"));
+  r.on("status", (s) => ui.showPhoneControllerButton(s.kind === "connected"));
   r.on("status", (s) => ui.status(s, transportKind === "peerjs" && s.kind === "failed" ? inviteLink(roomId, "relay") : undefined));
 
   if (debug) Object.assign(window, { dozer: { room: r, scene, self, controller } });

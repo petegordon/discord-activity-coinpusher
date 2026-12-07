@@ -35,7 +35,7 @@ It's the sibling of [7, 11, Doubles](https://github.com/petegordon/discord-activ
 - press **SHAKE** to shake
 - use the keyboard: ←/→ aim, Space drops, S shakes
 
-Or use **📱 Play with your phone** ([PHONE-REMOTE.md](PHONE-REMOTE.md)): scan the QR code and your phone becomes your coin hand.
+Or use **📱 Phone as controller** ([PHONE-CONTROLLER.md](PHONE-CONTROLLER.md)): scan the QR code and your phone becomes your coin hand.
 
 ## Development
 
@@ -68,12 +68,12 @@ With `npm run preview` running:
 
 ```bash
 node scripts/e2e.mjs http://127.0.0.1:8787 relay 2        # or: peerjs 3
-node scripts/e2e-remote.mjs http://127.0.0.1:8787 relay   # or: peerjs
+node scripts/e2e-phone-controller.mjs http://127.0.0.1:8787 relay   # or: peerjs
 node scripts/e2e-deploy.mjs http://127.0.0.1:8787
 ```
 
 - `e2e.mjs` has headless players play a whole 20-coin game. They drop, do a synchronized shake, and shake until TILT locks the shelf. It then checks that everyone agrees on the count, and that coins add up (in hand = start − dropped + won back).
-- `e2e-remote.mjs` pairs a phone that aims, drops and shakes with synthetic motion. It also covers a host leaving mid-game (the shelf carries over) and **New link** revoking the old phone.
+- `e2e-phone-controller.mjs` connects a phone controller that aims, drops and shakes with synthetic motion. It also covers a host leaving mid-game (the shelf carries over) and **New link** revoking the old phone.
 - `e2e-deploy.mjs` checks that a page caught mid-deploy reloads itself (`public/boot-guard.js`).
 
 Screenshots go to `scripts/out/`. Add these to a table URL:
@@ -114,9 +114,9 @@ src/
   game/                   rules and numbers, the pure game reducer (dozer.ts), host authority (shakes, tilt, frames)
   sim/                    Rapier shelf (host only), the packed frame format, prize sizes
   input/                  roll-to-aim, flick and shake detection, pointer and keyboard fallback
-  net/                    protocol, transports (PeerJS, relay), room coordination and the host's physics loop
+  net/                    protocol, the wire's own names (wire.ts), transports (PeerJS, relay), room coordination and the host's physics loop
   platform/               environment, identity/rooms, Discord SDK, motion detection
-  remote/                 the 📱 phone remote page (remote.html, served at /remote)
+  phone-controller/       the 📱 phone-as-controller page (remote.html, served at /remote)
   render/scene.ts         Three.js cabinet, coins (instanced), prizes, chutes; blends between frames
 worker/src/               Worker: assets, /api/token, /api/ice, RelayRoom Durable Object, Discord room tickets
 test/                     Vitest unit tests

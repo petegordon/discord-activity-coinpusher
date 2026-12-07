@@ -1,4 +1,4 @@
-import type { Attachment } from "./peers";
+import { isPhoneController, type Attachment } from "./wire";
 
 /** House Tandem game id (also in scorekeeper.ts). */
 export const PLAYTIME_GAME = "coins";
@@ -17,7 +17,7 @@ export type PlaytimeService = {
  * active seconds (a delta since that client's last report) to the socket's
  * VERIFIED House Tandem account, under the login that signed in. Both come from
  * the attachment the Worker set from the Discord ticket / web session, never from the message.
- * Guests and phone remotes aren't counted. The server caps each delta to real
+ * Guests and phone controllers aren't counted. The server caps each delta to real
  * time, so a lying client can't add more than the time it's actually been here.
  *
  * Returns the attachment to save (with the report time), or null when nothing
@@ -31,7 +31,7 @@ export function recordPlaytime(
   wait?: (p: Promise<unknown>) => void,
   log?: (...args: unknown[]) => void,
 ): Attachment | null {
-  if (!ht || !sender.userId || sender.role === "remote") return null;
+  if (!ht || !sender.userId || isPhoneController(sender)) return null;
   if (typeof msg.s !== "number" || !Number.isFinite(msg.s)) return null;
   if (now - (sender.lastPlaytime ?? -Infinity) < PLAYTIME_MIN_INTERVAL_MS) return null;
   const seconds = Math.min(MAX_PLAYTIME_S, Math.max(1, Math.round(msg.s)));

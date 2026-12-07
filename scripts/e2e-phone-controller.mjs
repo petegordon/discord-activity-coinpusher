@@ -1,19 +1,21 @@
-// End-to-end test for the phone remote (PHONE-REMOTE.md).
-// Usage: node scripts/e2e-remote.mjs [baseUrl] [relay|peerjs]
+// End-to-end test for phone as controller (PHONE-CONTROLLER.md).
+// Usage: node scripts/e2e-phone-controller.mjs [baseUrl] [relay|peerjs]
 // Expects `npm run preview` (wrangler dev) to be serving baseUrl.
 //
-// 1. A remote opened before anyone is at the machine must not become host.
-// 2. Bob (desktop, no motion) pairs a phone. With synthetic DeviceMotion the
+// 1. A phone controller opened before anyone is at the machine must not become host.
+// 2. Bob (desktop, no motion) connects a phone. With synthetic DeviceMotion the
 //    phone rolls to aim his chute, flicks to drop his coins, and jerks up to shake.
 // 3. The host leaves; Bob takes over the shelf and his phone keeps working.
 // 4. "New link" on the table makes the old phone link stop working.
+//
+// The page is still served at /remote (QR codes and shared links point there; src/net/wire.ts).
 import { chromium } from "playwright-core";
 import { randomBytes } from "node:crypto";
 import { mkdirSync } from "node:fs";
 
 const base = process.argv[2] ?? "http://127.0.0.1:8787";
 const transport = process.argv[3] ?? "relay";
-const room = `RMT${Date.now().toString(36).toUpperCase()}`;
+const room = `PHN${Date.now().toString(36).toUpperCase()}`;
 const outDir = "scripts/out";
 mkdirSync(outDir, { recursive: true });
 
@@ -129,32 +131,32 @@ const nextEvent = (page, k) =>
   );
 
 try {
-  // ---- 1. A remote that shows up first never becomes host ----
+  // ---- 1. A phone controller that shows up first never becomes host ----
   const early = await phone(`${base}/remote?room=${room}&t=${transport}&debug#k=${randomBytes(16).toString("hex")}`, "early-phone");
   await early.waitForTimeout(1500);
   const alice = await table("Alice");
   await alice.waitForFunction(() => window.dozer.room.isHost, null, { timeout: 30_000, ...poll });
   await early.waitForSelector("#r-message:not([hidden])", { timeout: 15_000 });
-  console.log("unpaired remote first: table is host, remote says:", await early.textContent("#r-msg-title"));
+  console.log("phone controller with no slot first: table is host, the phone says:", await early.textContent("#r-msg-title"));
   await early.context().close();
 
-  // ---- 2. Bob (not the host) pairs a phone from the lobby and plays with it ----
+  // ---- 2. Bob (not the host) connects a phone from the lobby and plays with it ----
   const bob = await table("Bob");
   await alice.waitForFunction(() => window.dozer.room.players.length === 2, null, { timeout: 30_000, ...poll });
   await bob.click("#lobby-phone");
-  await bob.waitForSelector("#pair:not([hidden]) #pair-qr svg", { timeout: 5_000 });
-  const link = (await bob.textContent("#pair-link")).trim();
+  await bob.waitForSelector("#phone-sheet:not([hidden]) #phone-sheet-qr svg", { timeout: 5_000 });
+  const link = (await bob.textContent("#phone-sheet-link")).trim();
   if (!link.includes("/remote?") || !link.includes("#k=")) fail(`bad link ${link}`);
-  await bob.screenshot({ path: `${outDir}/remote-${transport}-pair.png` });
+  await bob.screenshot({ path: `${outDir}/phone-controller-${transport}-sheet.png` });
 
-  const remote = await phone(link, "phone");
+  const phoneController = await phone(link, "phone");
   const bobId = await selfId(bob);
-  const remoteOnline = (page, want) =>
-    page.waitForFunction(([id, w]) => window.dozer.room.players.find((p) => p.id === id)?.remoteOnline === w, [bobId, want], { timeout: 30_000, ...poll });
-  await remoteOnline(bob, true);
-  await remoteOnline(alice, true); // everyone sees the 📱 badge
-  await bob.waitForSelector("#pair", { state: "hidden", timeout: 5_000 });
-  if (remote.url().includes("#")) fail("remote kept the key in the address bar");
+  const phoneControllerAvailable = (page, want) =>
+    page.waitForFunction(([id, w]) => window.dozer.room.players.find((p) => p.id === id)?.phoneControllerAvailable === w, [bobId, want], { timeout: 30_000, ...poll });
+  await phoneControllerAvailable(bob, true);
+  await phoneControllerAvailable(alice, true); // everyone sees the 📱 badge
+  await bob.waitForSelector("#phone-sheet", { state: "hidden", timeout: 5_000 });
+  if (phoneController.url().includes("#")) fail("the phone kept the key in the address bar");
 
   await alice.waitForFunction(() => window.dozer.scene.counts.coins > 100, null, { timeout: 60_000, ...poll });
   await alice.click("#start");
@@ -166,19 +168,19 @@ try {
     bobId,
   );
   const dropSeen = nextEvent(alice, "drop");
-  await rollAndFlick(remote, 30);
+  await rollAndFlick(phoneController, 30);
   const aim = await within(aimSeen, 10_000, "aim seen at the table");
   const drop = await within(dropSeen, 10_000, "drop seen at the table");
   if (drop.by !== bobId) fail("the phone's drop was credited to someone else");
   // Count drops, not coins in hand: coins pushed into the tray come back to the nearest chute at any time.
   await bob.waitForFunction(() => window.dozer.room.game.dropped === 1, null, { timeout: 5_000, ...poll });
   console.log(`phone flick: dropped for Bob, aimed ${aim.toFixed(2)} rad; Bob sees 1 coin dropped`);
-  await remote.screenshot({ path: `${outDir}/remote-${transport}-phone.png` });
-  await alice.screenshot({ path: `${outDir}/remote-${transport}-table.png` });
+  await phoneController.screenshot({ path: `${outDir}/phone-controller-${transport}-phone.png` });
+  await alice.screenshot({ path: `${outDir}/phone-controller-${transport}-table.png` });
 
   // Let go and jerk up: a shake by Bob.
   const shakeSeen = nextEvent(alice, "shake");
-  await jerkUp(remote);
+  await jerkUp(phoneController);
   const shake = await within(shakeSeen, 10_000, "shake seen at the table");
   if (!shake.by.includes(bobId)) fail("the jerk didn't shake for Bob");
   console.log("phone jerk up: shook the shelf, strength", shake.strength);
@@ -190,28 +192,28 @@ try {
   await alice.context().close();
   await bob.waitForFunction(() => window.dozer.room.isHost && window.dozer.room.players.length === 1, null, { timeout: 60_000, ...poll });
   await bob.waitForFunction(() => window.dozer.room.host?.simReady, null, { timeout: 30_000, ...poll });
-  await remoteOnline(bob, true);
+  await phoneControllerAvailable(bob, true);
   await bob.waitForTimeout(500);
   const after = await bob.evaluate(() => window.dozer.room.bodies.size);
-  console.log(`host left: Bob is host, the shelf carried over (${before} -> ${after} bodies), phone still paired`);
+  console.log(`host left: Bob is host, the shelf carried over (${before} -> ${after} bodies), phone controller still bound`);
   if (Math.abs(after - before) > 20) fail("the shelf was rebuilt instead of carried over");
   const dropped = (await game(bob)).dropped;
-  await rollAndFlick(remote, -20);
+  await rollAndFlick(phoneController, -20);
   await bob.waitForFunction((n) => window.dozer.room.game.dropped > n, dropped, { timeout: 5_000, ...poll });
   console.log("phone still drops for Bob after the migration");
 
   // ---- 4. New link revokes the old one ----
-  await bob.click("#remote-btn");
-  await bob.click("#pair-new");
-  await remote.waitForSelector("#r-message:not([hidden])", { timeout: 10_000 });
-  console.log("after New link, old phone says:", await remote.textContent("#r-msg-title"));
-  await remoteOnline(bob, false);
+  await bob.click("#phone-controller-btn");
+  await bob.click("#phone-sheet-new");
+  await phoneController.waitForSelector("#r-message:not([hidden])", { timeout: 10_000 });
+  console.log("after New link, old phone says:", await phoneController.textContent("#r-msg-title"));
+  await phoneControllerAvailable(bob, false);
 
   console.log("errors:", errors.length ? errors : "none");
   await browser.close();
   process.exit(errors.length ? 1 : 0);
 } catch (e) {
-  console.log("FAILED:", e.message.split("\n")[0], "at line", (e.stack.match(/e2e-remote\.mjs:(\d+)/) ?? [])[1]);
+  console.log("FAILED:", e.message.split("\n")[0], "at line", (e.stack.match(/e2e-phone-controller\.mjs:(\d+)/) ?? [])[1]);
   console.log("errors:", errors);
   await browser.close();
   process.exit(2);

@@ -37,7 +37,7 @@ button {
   display: none !important;
 }
 
-.remote {
+.phone-controller {
   position: fixed;
   inset: 0;
   display: flex;

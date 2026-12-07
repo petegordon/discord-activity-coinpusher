@@ -3,8 +3,23 @@ import { KEY_RE, keyHash, verifyPlayerKey } from "../../src/net/identityKey";
 import { CLIENT_BROADCASTS, THROTTLED } from "../../src/net/protocol";
 import { userInInstance } from "./discordInstance";
 import { CLOSE_TOO_MANY, clientAddress, newBucket, take, withinLimit, type Bucket, type RateLimiter, playerKey } from "./limits";
-import { loginIdOf, splitPeers, type Attachment } from "./peers";
-import { CLOSE_NO_JOIN, CLOSE_NOT_LINKED, MAX_WAITING, registration, remoteIdOf, remoteOwner, reviewRemotes } from "./remotes";
+import { loginIdOf, splitPeers } from "./peers";
+import { MAX_WAITING, phoneControllerIdOf, phoneControllerOwner, registration, reviewPhoneControllers } from "./phoneControllers";
+import {
+  bindRequestPhoneControllerId,
+  CLOSE_NO_JOIN,
+  CLOSE_NOT_LINKED,
+  envPacket,
+  isPhoneController,
+  isPhoneControllerAddress,
+  peersPacket,
+  phoneControllerKeyHashOf,
+  readServerMsg,
+  SERVER_MSG,
+  socketRole,
+  withPhoneControllerKeyHash,
+  type Attachment,
+} from "./wire";
 import { DISCORD_ROOM_RE, discordRoom, readRoomTicket, roomTicket } from "./roomTicket";
 import { RANGED_RE, withRanges } from "./ranges";
 import { Scorekeeper, type GamesService } from "./scorekeeper";
@@ -44,7 +59,7 @@ export type HouseTandem = GamesService & PlaytimeService & {
 const ROOM_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const MAX_MESSAGE_BYTES = 64 * 1024;
-/** Players plus their phone remotes. */
+/** Players plus their phone controllers. */
 const MAX_SOCKETS_PER_ROOM = 48;
 /** Set by this Worker (never by the client) for a verified House Tandem account. */
 const USER_HEADER = "x-ht-user";
@@ -88,11 +103,10 @@ export default {
       const id = url.searchParams.get("id") ?? "";
       if (!ROOM_RE.test(room) || !ID_RE.test(id)) return json({ error: "bad room or id" }, 400);
       if (!(await withinLimit(env.ROOM_RATE, clientAddress(req)))) return json({ error: "too many connections" }, 429);
-      const role = url.searchParams.get("role") === "remote" ? "remote" : "player";
       let userId: string | undefined;
       let loginId: number | null = null;
-      // A remote shows the room its key in its first message (worker/src/remotes.ts); nothing of it is in the address.
-      if (role === "player") {
+      // A phone controller shows the room its key in its first message (worker/src/phoneControllers.ts); nothing of it is in the address.
+      if (!isPhoneControllerAddress(url)) {
         // The id must be derived from the caller's secret key, so nobody can join as (or kick) someone else.
         if (!(await verifyPlayerKey(id, url.searchParams.get("key")))) return json({ error: "bad key" }, 403);
         // Players in a Discord room need the ticket from /api/token.
@@ -259,8 +273,8 @@ type Sock = { ws: WebSocket; att: Attachment };
 /**
  * One instance per room. Relays envelopes between sockets and tells everyone
  * the connection order; the earliest player connection is the host. Phone
- * remotes are relayed like players but are never host, and join only with a
- * key a player here registered (worker/src/remotes.ts). Uses the
+ * controllers are relayed like players but are never host, and join only with
+ * a key a player here registered (worker/src/phoneControllers.ts). Uses the
  * hibernation API so idle rooms cost nothing.
  *
  * Players signed in with House Tandem carry a verified account id (from the
@@ -294,7 +308,7 @@ export class RelayRoom extends DurableObject<Env> {
 
   /** Everyone at the table hears about it; the game shows the player's own as theirs. */
   private toast(playerId: string, ids: string[]) {
-    const out = JSON.stringify({ type: "env", env: { from: "server", to: "all", msg: { t: "achievement", playerId, ids } } });
+    const out = envPacket("server", "all", { t: "achievement", playerId, ids }, false);
     for (const s of this.sockets()) s.ws.send(out);
   }
 
@@ -310,9 +324,9 @@ export class RelayRoom extends DurableObject<Env> {
       new Map(players.filter((s) => s.att.userId && s.att.loginId != null).map((s) => [s.att.id, s.att.loginId!])),
     );
     if (to === "host" && ws !== hostWs && (msg.t === "drop" || msg.t === "shake")) {
-      // A remote plays for the player whose key it presented, whatever the host's state says.
-      const playerId = sender.role === "remote" ? sender.owner : sender.id;
-      if (playerId) sk.request(playerId, msg as { t: string; aim?: unknown }, sender.role === "remote", now);
+      // A phone controller plays for the player whose key it presented, whatever the host's state says.
+      const playerId = isPhoneController(sender) ? sender.owner : sender.id;
+      if (playerId) sk.request(playerId, msg as { t: string; aim?: unknown }, isPhoneController(sender), now);
       return;
     }
     if (to !== "all" || ws !== hostWs) return;
@@ -326,9 +340,9 @@ export class RelayRoom extends DurableObject<Env> {
   async fetch(req: Request): Promise<Response> {
     const url = new URL(req.url);
     const id = url.searchParams.get("id")!;
-    const role = url.searchParams.get("role") === "remote" ? "remote" : "player";
+    const role = socketRole(isPhoneControllerAddress(url));
 
-    if (role === "remote") {
+    if (isPhoneControllerAddress(url)) {
       // Not part of the room until it has sent a key a player here registered (webSocketMessage).
       this.review();
       if (this.all().filter((s) => s.att.pending).length >= MAX_WAITING) return json({ error: "busy" }, 429);
@@ -373,7 +387,7 @@ export class RelayRoom extends DurableObject<Env> {
     const sender = ws.deserializeAttachment() as Attachment;
     if (!sender) return;
     const forRoom = parsed && typeof parsed === "object" && parsed.to === "server" ? parsed.msg : undefined;
-    if (sender.pending) return this.admitRemote(ws, forRoom);
+    if (sender.pending) return this.admitPhoneController(ws, forRoom);
     if (!parsed || typeof parsed !== "object") return;
     const { to, msg } = parsed;
     if (!msg || typeof msg.t !== "string") return;
@@ -388,9 +402,11 @@ export class RelayRoom extends DurableObject<Env> {
     const ordered = this.sockets();
     const host = splitPeers(ordered).players[0];
     if (!host) return;
-    // A player pairs only the remote whose key they registered.
-    if (to === "host" && sender.role !== "remote" && msg.t === "pair" && (!sender.remoteHash || remoteIdOf(sender.remoteHash) !== (msg as { remoteId?: unknown }).remoteId)) return;
-    const out = JSON.stringify({ type: "env", env: { from: sender.id, to, msg, ...(sender.role === "remote" ? { remote: true } : {}) } });
+    // A player binds a slot only for the phone controller whose key they registered.
+    const bind = to === "host" && !isPhoneController(sender) ? bindRequestPhoneControllerId(msg) : undefined;
+    const registered = phoneControllerKeyHashOf(sender);
+    if (bind && (!registered || phoneControllerIdOf(registered) !== bind.phoneControllerId)) return;
+    const out = envPacket(sender.id, to, msg, isPhoneController(sender));
     try {
       this.score(ws, sender, host.ws, to, msg as Record<string, unknown>, ordered);
     } catch (e) {
@@ -406,43 +422,43 @@ export class RelayRoom extends DurableObject<Env> {
   }
 
   /**
-   * A remote socket's first message. It joins the room only with a key a
+   * A phone controller socket's first message. It joins the room only with a key a
    * player here registered; anything else closes it, and it has been sent nothing.
    */
-  private async admitRemote(ws: WebSocket, msg: unknown) {
+  private async admitPhoneController(ws: WebSocket, msg: unknown) {
     const m = msg as { t?: unknown; key?: unknown } | undefined;
-    const key = m && m.t === "join" && typeof m.key === "string" && KEY_RE.test(m.key) ? m.key : null;
+    const key = m && m.t === SERVER_MSG.join && typeof m.key === "string" && KEY_RE.test(m.key) ? m.key : null;
     const hash = key ? await keyHash(key) : null;
     const att = ws.deserializeAttachment() as Attachment;
     if (!att?.pending) return;
-    const found = hash ? remoteOwner(this.sockets(ws), att.id, hash) : null;
+    const found = hash ? phoneControllerOwner(this.sockets(ws), att.id, hash) : null;
     if (!hash || !found || this.sockets(ws).filter((s) => s.att.id !== att.id).length >= MAX_SOCKETS_PER_ROOM) {
-      ws.close(CLOSE_NOT_LINKED, "not linked");
+      ws.close(CLOSE_NOT_LINKED.code, CLOSE_NOT_LINKED.reason);
       return;
     }
-    // The same remote reconnecting replaces its old socket.
+    // The same phone controller reconnecting replaces its old socket.
     for (const other of this.ctx.getWebSockets(att.id)) if (other !== ws) other.close(4000, "replaced");
     const joinedAt = Math.max(Date.now(), ...this.sockets(ws).map((s) => s.att.joinedAt + 1));
-    ws.serializeAttachment({ id: att.id, joinedAt, role: "remote", keyHash: hash, ...found } satisfies Attachment);
+    ws.serializeAttachment({ id: att.id, joinedAt, role: socketRole(true), keyHash: hash, ...found } satisfies Attachment);
     this.broadcastPeers();
   }
 
   /** A message for the room itself (`to: "server"`), never relayed: see ServerMsg in src/net/protocol.ts. */
   private async fromClient(ws: WebSocket, sender: Attachment, msg: unknown) {
-    if (sender.role === "remote" || !msg || typeof msg !== "object") return;
-    const m = msg as { t?: unknown; ht?: unknown; remote?: unknown; hash?: unknown; s?: unknown };
-    if (m.t === "playtime") {
+    if (isPhoneController(sender) || !msg || typeof msg !== "object") return;
+    const m = readServerMsg(msg);
+    if (m.t === SERVER_MSG.playtime) {
       // Time in game for the sender's verified account.
       const att = recordPlaytime(this.env.HT, sender, m, Date.now(), (p) => this.ctx.waitUntil(p), (...a) => console.warn(...a));
       if (att) ws.serializeAttachment(att);
       return;
     }
-    if (m.t === "remote-key") {
+    if (m.t === SERVER_MSG.phoneControllerKey) {
       this.register(ws, sender, m.hash);
       return;
     }
-    if (m.t !== "join" || sender.joined) return;
-    this.register(ws, { ...sender, joined: true }, m.remote, true);
+    if (m.t !== SERVER_MSG.join || sender.joined) return;
+    this.register(ws, { ...sender, joined: true }, m.phoneControllerKeyHash, true);
     // A web player's House Tandem session: until the account service has confirmed it, this socket is a guest.
     if (!sender.web || sender.userId || typeof m.ht !== "string") return;
     const user = await verifyWebSession(this.env, m.ht);
@@ -456,20 +472,22 @@ export class RelayRoom extends DurableObject<Env> {
     this.broadcastPeers();
   }
 
-  /** Keep (or clear) a player's remote key registration, then close any remote it no longer covers. */
+  /** Keep (or clear) a player's phone link key registration, then close any phone controller it no longer covers. */
   private register(ws: WebSocket, sender: Attachment, hash: unknown, always = false) {
     const kept = registration(this.sockets(ws), sender.id, hash);
     if (kept === undefined && !always) return;
-    const { remoteHash: _old, ...rest } = sender;
-    ws.serializeAttachment({ ...rest, ...(kept ? { remoteHash: kept } : {}) } satisfies Attachment);
+    ws.serializeAttachment(withPhoneControllerKeyHash(sender, kept ?? null));
     if (this.review()) this.broadcastPeers();
   }
 
-  /** Apply worker/src/remotes.ts to the sockets here. True when a remote that was in the room was closed. */
+  /** Apply worker/src/phoneControllers.ts to the sockets here. True when a phone controller that was in the room was closed. */
   private review(exclude?: WebSocket): boolean {
-    const { close, update } = reviewRemotes(this.all(exclude), Date.now());
+    const { close, update } = reviewPhoneControllers(this.all(exclude), Date.now());
     for (const u of update) u.sock.ws.serializeAttachment(u.att);
-    for (const s of close) s.ws.close(s.att.pending ? CLOSE_NO_JOIN : CLOSE_NOT_LINKED, s.att.pending ? "no join" : "not linked");
+    for (const s of close) {
+      const why = s.att.pending ? CLOSE_NO_JOIN : CLOSE_NOT_LINKED;
+      s.ws.close(why.code, why.reason);
+    }
     return close.some((s) => !s.att.pending);
   }
 
@@ -480,7 +498,7 @@ export class RelayRoom extends DurableObject<Env> {
     } catch {
       // already closed
     }
-    // A remote that never joined was never announced.
+    // A phone controller that never joined was never announced.
     if (att?.pending) return;
     this.review(ws);
     this.broadcastPeers(ws);
@@ -497,8 +515,8 @@ export class RelayRoom extends DurableObject<Env> {
   /**
    * A host whose connection died without a close (phone locked, network gone)
    * would otherwise keep swallowing every "host" message until the runtime
-   * notices. Clients ping every 5s, so silence means it's gone. Remotes that
-   * lost their registration go too.
+   * notices. Clients ping every 5s, so silence means it's gone. Phone controllers
+   * that lost their registration go too.
    */
   private evictStale() {
     const now = Date.now();
@@ -514,7 +532,7 @@ export class RelayRoom extends DurableObject<Env> {
     if (evicted) this.broadcastPeers();
   }
 
-  /** Every open socket, remotes that haven't joined yet included. */
+  /** Every open socket, phone controllers that haven't joined yet included. */
   private all(exclude?: WebSocket): Sock[] {
     return this.ctx
       .getWebSockets()
@@ -524,20 +542,21 @@ export class RelayRoom extends DurableObject<Env> {
       .sort((a, b) => a.att.joinedAt - b.att.joinedAt || a.att.id.localeCompare(b.att.id));
   }
 
-  /** The sockets in the room: players, and remotes the room has taken. */
+  /** The sockets in the room: players, and phone controllers the room has taken. */
   private sockets(exclude?: WebSocket): Sock[] {
     return this.all(exclude).filter((s) => !s.att.pending);
   }
 
-  /**
-   * `ids`: players in connection order, so ids[0] is host. `remotes`: phone remotes.
-   * `accounts`: player id → verified House Tandem account id, for signed-in players.
-   */
+  /** Tell everyone who is in the room: players in connection order (the first is host), phone controllers, and verified accounts. */
   private broadcastPeers(exclude?: WebSocket) {
     const sockets = this.sockets(exclude);
-    const { players, remotes } = splitPeers(sockets);
+    const { players, phoneControllers } = splitPeers(sockets);
     const accounts = Object.fromEntries(players.filter((s) => s.att.userId).map((s) => [s.att.id, s.att.userId!]));
-    const out = JSON.stringify({ type: "peers", ids: players.map((s) => s.att.id), remotes: remotes.map((s) => s.att.id), accounts });
+    const out = peersPacket(
+      players.map((s) => s.att.id),
+      phoneControllers.map((s) => s.att.id),
+      accounts,
+    );
     for (const s of sockets) s.ws.send(out);
   }
 }

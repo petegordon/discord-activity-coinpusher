@@ -1,38 +1,17 @@
-export type Attachment = {
-  id: string;
-  joinedAt: number;
-  lastAim?: number;
-  role?: "player" | "remote";
-  userId?: string;
-  /** Which of the account's logins signed in, when the account service says. */
-  loginId?: number;
-  /** When this socket last reported time in game (worker/src/playtime.ts). */
-  lastPlaytime?: number;
-  /** Player: the room has read its first message (see ServerMsg "join" in src/net/protocol.ts). */
-  joined?: boolean;
-  /** Player: not a Discord room, so its first message may carry a House Tandem session. */
-  web?: boolean;
-  /** Player: the SHA-256 of the key in its current remote link (worker/src/remotes.ts). */
-  remoteHash?: string;
-  /** Remote: still to send its key; not part of the room yet. */
-  pending?: boolean;
-  /** Remote: the hash of the key it presented, and the player who registered it. */
-  keyHash?: string;
-  owner?: string;
-  /** Remote: since when its player has had no connection. */
-  orphanedAt?: number;
-};
+import { isPhoneController, type Attachment } from "./wire";
+
+export type { Attachment };
 
 /**
- * Connection order decides the host: the earliest *player*. phone remotes
- * are listed separately and can never be host (see PHONE-REMOTE.md).
+ * Connection order decides the host: the earliest *player*. Phone controllers
+ * are listed separately and can never be host (see PHONE-CONTROLLER.md).
  * Attachments from before roles existed count as players.
  */
-export function splitPeers<T extends { att: Attachment }>(sockets: T[]): { players: T[]; remotes: T[] } {
+export function splitPeers<T extends { att: Attachment }>(sockets: T[]): { players: T[]; phoneControllers: T[] } {
   const ordered = [...sockets].sort((a, b) => a.att.joinedAt - b.att.joinedAt || a.att.id.localeCompare(b.att.id));
   return {
-    players: ordered.filter((s) => s.att.role !== "remote"),
-    remotes: ordered.filter((s) => s.att.role === "remote"),
+    players: ordered.filter((s) => !isPhoneController(s.att)),
+    phoneControllers: ordered.filter((s) => isPhoneController(s.att)),
   };
 }
 

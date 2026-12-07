@@ -11,6 +11,8 @@ import { DISCORD_ROOM_RE, discordRoom, roomTicket, verifyRoomTicket } from "../w
 const R1 = "0123456789abcdef";
 const R2 = "fedcba9876543210";
 const dropMsg: Msg = { t: "drop", aim: 0, power: 0.5, spin: 0 };
+const bind = (phoneControllerId: string): Msg => ({ t: "bind-player-controller-slot", phoneControllerId });
+const unbind: Msg = { t: "unbind-player-controller-slot" };
 
 function setupHost() {
   let id = 0;
@@ -22,24 +24,24 @@ function setupHost() {
   return { host, sim };
 }
 
-describe("HostAuthority pairing", () => {
-  it("pairs a remote to a player and broadcasts it", () => {
+describe("HostAuthority and PlayerControllerSlots", () => {
+  it("binds a slot for a phone controller to a player and broadcasts it", () => {
     const { host } = setupHost();
-    const [state] = host.handle("a", { t: "pair", remoteId: R1 });
+    const [state] = host.handle("a", bind(R1));
     expect(state.t).toBe("state");
-    expect(host.players[0]).toMatchObject({ remoteId: R1, remoteOnline: false });
+    expect(host.players[0]).toMatchObject({ phoneControllerId: R1, phoneControllerAvailable: false });
   });
 
-  it("rejects malformed remote ids, player ids, and pairing by non-players", () => {
+  it("rejects malformed phone controller ids, player ids, and binding by non-players", () => {
     const { host } = setupHost();
-    expect(host.handle("a", { t: "pair", remoteId: "nope" })).toEqual([]);
-    expect(host.handle("a", { t: "pair", remoteId: "b" })).toEqual([]);
-    expect(host.handle("zz", { t: "pair", remoteId: R1 })).toEqual([]);
+    expect(host.handle("a", bind("nope"))).toEqual([]);
+    expect(host.handle("a", bind("b"))).toEqual([]);
+    expect(host.handle("zz", bind(R1))).toEqual([]);
   });
 
-  it("drops and shakes for the paired player, and never for an unpaired remote", () => {
+  it("drops and shakes for the player whose slot holds the phone, and never for a phone controller with no slot", () => {
     const { host, sim } = setupHost();
-    host.handle("a", { t: "pair", remoteId: R1 });
+    host.handle("a", bind(R1));
     host.start(30);
     host.handle(R1, dropMsg, true);
     expect(host.game.coins).toMatchObject({ a: 29, b: 30 });
@@ -49,44 +51,44 @@ describe("HostAuthority pairing", () => {
     expect(host.game.coins.a).toBe(29);
   });
 
-  it("only lets remotes ask for state, drop and shake", () => {
+  it("only lets phone controllers ask for state, drop and shake", () => {
     const { host } = setupHost();
-    host.handle("a", { t: "pair", remoteId: R1 });
+    host.handle("a", bind(R1));
     expect(host.handle(R1, { t: "hello", player: { name: "Sneaky" } }, true)).toEqual([]);
-    expect(host.handle(R1, { t: "pair", remoteId: R2 }, true)).toEqual([]);
-    expect(host.handle(R1, { t: "unpair" }, true)).toEqual([]);
+    expect(host.handle(R1, bind(R2), true)).toEqual([]);
+    expect(host.handle(R1, unbind, true)).toEqual([]);
     expect(host.players).toHaveLength(2);
-    expect(host.handle(R1, { t: "remote-hello" }, true)[0].t).toBe("state");
+    expect(host.handle(R1, { t: "phone-controller-hello" }, true)[0].t).toBe("state");
   });
 
-  it("re-pairing replaces the old remote, and a remote belongs to one player", () => {
+  it("binding again replaces the old phone controller, and a phone controller is in one slot at most", () => {
     const { host } = setupHost();
-    host.handle("a", { t: "pair", remoteId: R1 });
-    host.handle("a", { t: "pair", remoteId: R2 });
+    host.handle("a", bind(R1));
+    host.handle("a", bind(R2));
     host.start(30);
     expect(host.handle(R1, dropMsg, true)).toEqual([]); // the old link is dead
-    host.handle("b", { t: "pair", remoteId: R2 });
-    expect(host.players.find((p) => p.id === "a")?.remoteId).toBeUndefined();
-    expect(host.players.find((p) => p.id === "b")?.remoteId).toBe(R2);
+    host.handle("b", bind(R2));
+    expect(host.players.find((p) => p.id === "a")?.phoneControllerId).toBeUndefined();
+    expect(host.players.find((p) => p.id === "b")?.phoneControllerId).toBe(R2);
   });
 
-  it("unpairs, tracks online state, and keeps pairings across a migration", () => {
+  it("unbinds, tracks Available, and keeps slots across a migration", () => {
     const { host } = setupHost();
-    host.handle("a", { t: "pair", remoteId: R1 });
-    expect(host.remotesOnline(new Set(["a", "b", R1]))[0]?.t).toBe("state");
-    expect(host.remotesOnline(new Set(["a", "b", R1]))).toEqual([]); // no change, no broadcast
-    expect(host.players[0].remoteOnline).toBe(true);
+    host.handle("a", bind(R1));
+    expect(host.phoneControllersAvailable(new Set(["a", "b", R1]))[0]?.t).toBe("state");
+    expect(host.phoneControllersAvailable(new Set(["a", "b", R1]))).toEqual([]); // no change, no broadcast
+    expect(host.players[0].phoneControllerAvailable).toBe(true);
 
     const next = new HostAuthority({ selfId: "b" });
     next.restore(host.players, host.game);
-    expect(next.players[0].remoteId).toBe(R1);
+    expect(next.players[0].phoneControllerId).toBe(R1);
 
-    host.handle("a", { t: "unpair" });
-    expect(host.players[0].remoteId).toBeUndefined();
+    host.handle("a", unbind);
+    expect(host.players[0].phoneControllerId).toBeUndefined();
   });
 });
 
-const env = (from: string, msg: Msg, to: Target = "host", remote?: boolean): Envelope => ({ from, to, msg, remote });
+const env = (from: string, msg: Msg, to: Target = "host", fromPhoneController?: boolean): Envelope => ({ from, to, msg, fromPhoneController });
 
 function hostRoom() {
   const t = new FakeTransport();
@@ -97,15 +99,15 @@ function hostRoom() {
   return { t, room, sim };
 }
 
-describe("Room with a phone remote", () => {
-  it("as host: pairs, passes on the remote's aim as its player's, drops for it, and marks it online", async () => {
+describe("Room with a phone controller", () => {
+  it("as host: binds a slot, passes on the phone controller's aim as its player's, drops for it, and marks it Available", async () => {
     const { t, room, sim } = hostRoom();
     await Promise.resolve();
     await Promise.resolve();
     t.events.emit("message", env("a", { t: "hello", player: { name: "A" } }));
-    room.pair(R1);
+    room.bindPlayerControllerSlot(R1);
     t.events.emit("peers", ["h", "a", R1]);
-    expect(room.players[0]).toMatchObject({ id: "h", remoteId: R1, remoteOnline: true });
+    expect(room.players[0]).toMatchObject({ id: "h", phoneControllerId: R1, phoneControllerAvailable: true });
 
     room.start(30);
     const aims: string[] = [];
@@ -120,19 +122,19 @@ describe("Room with a phone remote", () => {
     room.leave();
   });
 
-  it("ignores a hello from a remote, so it can never join as a player", () => {
+  it("ignores a hello from a phone controller, so it can never join as a player", () => {
     const { t, room } = hostRoom();
     t.events.emit("message", env(R1, { t: "hello", player: { name: "X" } }, "host", true));
     expect(room.players.map((p) => p.id)).toEqual(["h"]);
     room.leave();
   });
 
-  it("as remote: never takes the host role, asks the host for state, and sends drops and shakes to it", () => {
+  it("as phone controller: never takes the host role, asks the host for state, and sends drops and shakes to it", () => {
     const t = new FakeTransport();
-    const room = new Room(t, { id: R1, key: "k", name: "remote" }, Date.now, "remote");
+    const room = new Room(t, { id: R1, key: "k", name: "phone controller" }, Date.now, "phone-controller");
     t.events.emit("host-change", true);
     expect(room.isHost).toBe(false);
-    expect(t.sent).toEqual([{ msg: { t: "remote-hello" }, to: "host" }]);
+    expect(t.sent).toEqual([{ msg: { t: "phone-controller-hello" }, to: "host" }]);
     room.drop(0.1, 0.5, 0);
     room.shake();
     expect(t.sent.slice(-2)).toMatchObject([
@@ -166,7 +168,7 @@ describe("RelayTransport roles", () => {
     vi.useRealTimers();
   });
 
-  it("sends role and ticket, and gives the host remotes as peers", async () => {
+  it("sends role and ticket, and gives the host phone controllers as peers", async () => {
     const relay = new RelayTransport("ROOM", "h", "key", "/api", { ticket: "t1" });
     const peers: string[][] = [];
     relay.on("peers", (ids) => peers.push(ids));
@@ -182,22 +184,24 @@ describe("RelayTransport roles", () => {
     expect(peers.at(-1)).toEqual(["h", "a", R1]);
     relay.close();
 
-    const remote = new RelayTransport("ROOM", R1, "key", "/api", { role: "remote" });
-    void remote.connect();
+    const phone = new RelayTransport("ROOM", R1, "key", "/api", { role: "phone-controller" });
+    void phone.connect();
+    // The wire's word for the role (src/net/wire.ts).
     expect(FakeSocket.instances.at(-1)!.url).toContain("role=remote");
-    // A remote's key is never in the address; it goes in the first message.
+    // A phone controller's key is never in the address; it goes in the first message.
     expect(FakeSocket.instances.at(-1)!.url).not.toContain("key");
-    remote.close();
+    phone.close();
   });
 });
 
 describe("relay host election", () => {
+  // "remote" is how a stored attachment spells a phone controller's role (worker/src/wire.ts).
   const sock = (id: string, joinedAt: number, role?: "player" | "remote") => ({ att: { id, joinedAt, role } });
 
-  it("never makes a remote the host, even if it connected first", () => {
-    const { players, remotes } = splitPeers([sock("b", 3), sock(R1, 1, "remote"), sock("a", 2, "player")]);
+  it("never makes a phone controller the host, even if it connected first", () => {
+    const { players, phoneControllers } = splitPeers([sock("b", 3), sock(R1, 1, "remote"), sock("a", 2, "player")]);
     expect(players.map((s) => s.att.id)).toEqual(["a", "b"]);
-    expect(remotes.map((s) => s.att.id)).toEqual([R1]);
+    expect(phoneControllers.map((s) => s.att.id)).toEqual([R1]);
   });
 
   it("treats sockets from before roles existed as players", () => {
@@ -256,17 +260,17 @@ describe("motionVerdict", () => {
   });
 });
 
-describe("remote links", () => {
+describe("phone links", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it("put the key in the fragment and round-trip", async () => {
     vi.stubGlobal("location", { search: "", href: "https://roulette.example/", origin: "https://roulette.example" });
-    const { remoteLink, parseRemoteLink } = await import("../src/remote/link");
+    const { phoneControllerLink, parsePhoneControllerLink } = await import("../src/phone-controller/link");
     const key = "0123456789abcdef0123456789abcdef";
-    const link = remoteLink("d0123456789abcdef0123456789abc", "relay", key, "https://roulette.housetandem.com");
+    const link = phoneControllerLink("d0123456789abcdef0123456789abc", "relay", key, "https://roulette.housetandem.com");
     expect(link).toBe(`https://roulette.housetandem.com/remote?room=d0123456789abcdef0123456789abc&t=relay#k=${key}`);
-    expect(parseRemoteLink(link)).toEqual({ room: "d0123456789abcdef0123456789abc", transport: "relay", key });
-    expect(parseRemoteLink("https://x/remote?room=AB&t=peerjs#k=bad")).toEqual({ room: "AB", transport: "peerjs", key: null });
-    expect(parseRemoteLink("https://x/remote")).toBeNull();
+    expect(parsePhoneControllerLink(link)).toEqual({ room: "d0123456789abcdef0123456789abc", transport: "relay", key });
+    expect(parsePhoneControllerLink("https://x/remote?room=AB&t=peerjs#k=bad")).toEqual({ room: "AB", transport: "peerjs", key: null });
+    expect(parsePhoneControllerLink("https://x/remote")).toBeNull();
   });
 });

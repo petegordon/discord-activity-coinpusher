@@ -454,3 +454,71 @@ button:focus-visible,
   padding: 16px;
   font-size: 18px;
 }
+
+/* ---------- Menu: move around the big screen's menus (src/hub/README.md) ---------- */
+
+.r-chip {
+  flex: none;
+  min-height: 32px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.r-chip[aria-expanded="true"] {
+  background: var(--gold);
+  color: #1d1606;
+}
+
+.r-nav {
+  /* Under the top bar, so Menu there still closes it. */
+  top: calc(var(--safe-top) + 56px);
+}
+
+.r-dpad {
+  display: grid;
+  grid-template-columns: repeat(3, 72px);
+  grid-template-rows: repeat(3, 72px);
+  gap: 8px;
+  justify-content: center;
+  grid-template-areas:
+    ". up ."
+    "left ok right"
+    ". down .";
+}
+
+.r-dir {
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 26px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.r-dir:active {
+  background: var(--gold);
+  color: #1d1606;
+}
+
+.r-dir.up { grid-area: up; }
+.r-dir.down { grid-area: down; }
+.r-dir.left { grid-area: left; }
+.r-dir.right { grid-area: right; }
+.r-dir.ok { grid-area: ok; font-size: 20px; font-weight: 800; }
+
+.r-nav-row {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+}
+
+.r-nav-row .r-chip {
+  min-height: 44px;
+  padding: 8px 18px;
+}

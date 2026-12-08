@@ -153,18 +153,20 @@ export class HostAuthority {
     return { t: "state", players: this.players, game: this.game, hostId: this.deps.selfId };
   }
 
-  join(from: string, hello: { name?: unknown; avatarUrl?: unknown }): Msg[] {
+  join(from: string, hello: { name?: unknown; avatarUrl?: unknown; hub?: unknown }): Msg[] {
     const existing = this.players.find((p) => p.id === from);
     const name = sanitizeName(hello.name);
     const avatarUrl = sanitizeAvatar(hello.avatarUrl);
     if (existing) {
       existing.name = name;
       existing.avatarUrl = avatarUrl;
+      if (hello.hub === true) existing.hub = true;
+      else delete existing.hub;
     } else {
       const used = new Set(this.players.map((p) => p.color));
       const color = PLAYER_COLORS.find((c) => !used.has(c)) ?? PLAYER_COLORS[this.players.length % PLAYER_COLORS.length];
       const joinedAt = Math.max(this.now(), ...this.players.map((p) => p.joinedAt + 1));
-      const player: Player = { id: from, name, avatarUrl, color, joinedAt };
+      const player: Player = { id: from, name, avatarUrl, color, joinedAt, ...(hello.hub === true ? { hub: true as const } : {}) };
       this.applyAccount(player);
       this.players.push(player);
       this.game = addPlayer(this.game, from);

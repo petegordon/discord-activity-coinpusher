@@ -40,6 +40,8 @@ export type UIHandlers = {
   /** Standalone web: sign in with Discord through House Tandem / sign out. */
   signIn: () => void;
   signOut: () => void;
+  /** "← Games": back to the House Tandem games hub that opened this screen. */
+  backToGames: () => void;
 };
 
 /** The lobby's account line on the standalone web version. */
@@ -101,6 +103,7 @@ export class UI {
       setTimeout(() => (btn.textContent = "Copy invite"), 1600);
     });
     $("phone-controller-btn").addEventListener("click", () => handlers.openPhoneSheet());
+    $("games-btn").addEventListener("click", () => handlers.backToGames());
     $("use-phone").addEventListener("click", () => handlers.openPhoneSheet());
     $("lobby-phone").addEventListener("click", () => handlers.openPhoneSheet());
     // <uf-signin> (the shared House Tandem button) says which sign-in was picked; Discord is the only one here.
@@ -277,6 +280,11 @@ export class UI {
 
   showEnableMotion(show: boolean) {
     $("enable-motion").hidden = !show;
+  }
+
+  /** Only on a screen the games hub opened. */
+  showGamesButton(show: boolean) {
+    $("games-btn").hidden = !show;
   }
 
   showPhoneControllerButton(show: boolean) {

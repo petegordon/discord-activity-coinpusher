@@ -12,6 +12,7 @@ import type { TransportStatus } from "../net/transport";
 import { phoneControllerKeyStorageKey } from "../net/wire";
 import { apiBase, debug } from "../platform/env";
 import { fmt } from "../ui";
+import { goUrl, isNavAction } from "../hub/messages";
 import { parsePhoneControllerLink } from "./link";
 
 /**
@@ -72,6 +73,8 @@ function boot() {
   let locked = false;
   let tilt = 0;
   let hintTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The Menu sheet is open over the gestures: they are off until it closes. */
+  let menuOpen = false;
 
   const hint = (text: string) => {
     $("r-hint").textContent = text;
@@ -151,7 +154,11 @@ function boot() {
       $("r-message").hidden = true;
     }
     const playing = game.phase === "playing";
-    controller?.setEnabled(!!mine && playing && !locked);
+    controller?.setEnabled(!!mine && playing && !locked && !menuOpen);
+    // Menu once we play for someone; "← Games" only when their screen came from the games hub.
+    $("r-menu").hidden = !mine;
+    if (!mine && menuOpen) setMenu(false);
+    $("r-games").hidden = mine?.hub !== true;
     if (mine) zone.style.setProperty("--pc", mine.color);
     $("r-coins").textContent = String(myCoins());
     $("r-score").textContent = playing || game.phase === "over" ? `Team ${fmt(game.score)}` : "";
@@ -206,6 +213,23 @@ function boot() {
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible" && room) void keepAwake();
   });
+  function setMenu(open: boolean) {
+    menuOpen = open;
+    $("r-nav").hidden = !open;
+    $("r-menu").setAttribute("aria-expanded", String(open));
+    render();
+  }
+  $("r-menu").addEventListener("click", () => setMenu(!menuOpen));
+  $("r-nav-close").addEventListener("click", () => setMenu(false));
+  for (const btn of document.querySelectorAll<HTMLElement>("#r-nav [data-nav]")) {
+    btn.addEventListener("click", () => {
+      const a = btn.dataset.nav;
+      if (isNavAction(a)) room?.hubSend({ t: "nav", a });
+      if ("vibrate" in navigator) navigator.vibrate(10);
+    });
+  }
+  $("r-games").addEventListener("click", () => room?.hubSend({ t: "games" }));
+
   $("r-shake").addEventListener("click", () => {
     if (game.phase === "playing" && !locked) room?.shake();
   });
@@ -225,6 +249,13 @@ function boot() {
       game = g;
       gotState = true;
       render();
+    });
+    r.on("hub", (env) => {
+      // The big screen went back to House Tandem Games: follow it (src/hub/play-handoff.js).
+      const url = goUrl(env, me()?.id, location.origin);
+      if (!url) return;
+      r.leave();
+      location.href = url;
     });
     r.on("frame", (f) => {
       tilt = f.tilt;

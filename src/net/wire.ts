@@ -48,6 +48,9 @@ const MSG_TYPES = new Set<string>([
   "bind-phone-controller",
   "unbind-phone-controller",
   "phone-controller-hello",
+  "nav",
+  "games",
+  "go",
   "achievement",
 ] satisfies Msg["t"][]);
 

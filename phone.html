@@ -14,6 +14,7 @@
       <header class="r-top">
         <div id="r-me" class="r-me"></div>
         <div class="r-top-right">
+          <button id="r-menu" class="r-chip" type="button" aria-expanded="false" aria-controls="r-nav" hidden>Menu</button>
           <button id="r-mute" class="r-icon" type="button" aria-label="Mute sounds">🔊</button>
           <div id="r-conn" class="r-conn">Offline</div>
         </div>
@@ -33,6 +34,25 @@
         <button id="r-shake" class="shake-btn wide" type="button" hidden>SHAKE</button>
         <div id="r-hint" class="r-hint" aria-live="polite"></div>
       </main>
+
+      <section id="r-nav" class="r-layer r-nav" hidden aria-label="Menu on the big screen">
+        <div class="r-card">
+          <h1>Menu</h1>
+          <p class="r-small">Move around the menus on the big screen.</p>
+          <div class="r-dpad">
+            <button class="r-dir up" type="button" data-nav="up" aria-label="Up">▲</button>
+            <button class="r-dir left" type="button" data-nav="left" aria-label="Left">◀</button>
+            <button class="r-dir ok" type="button" data-nav="ok">OK</button>
+            <button class="r-dir right" type="button" data-nav="right" aria-label="Right">▶</button>
+            <button class="r-dir down" type="button" data-nav="down" aria-label="Down">▼</button>
+          </div>
+          <div class="r-nav-row">
+            <button class="r-chip" type="button" data-nav="back">Back</button>
+            <button id="r-games" class="r-chip" type="button" hidden>← Games</button>
+          </div>
+          <button id="r-nav-close" class="primary" type="button">Close</button>
+        </div>
+      </section>
 
       <section id="r-start" class="r-layer">
         <div class="r-card">

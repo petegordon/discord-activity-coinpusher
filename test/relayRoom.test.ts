@@ -521,3 +521,38 @@ describe("the Worker in front of the room", () => {
     expect(reached[0].headers.get("x-ht-user")).toBeNull();
   });
 });
+
+describe("the games hub messages on a relay room (src/hub/messages.ts)", () => {
+  it("carry a phone controller's Menu presses to its player's screen, and that player's go to the phone, stamped by the room", async () => {
+    const m = await import("../src/hub/messages");
+    const phoneCommand = (e: unknown, id: string) => m.phoneCommand(e as never, id);
+    const goUrl = (e: unknown, id: string, origin: string) => m.goUrl(e as never, id, origin);
+    const { connect, say, toRoom } = await setup();
+    const host = (await connect("a")) as FakeSocket;
+    const tv = (await connect("b")) as FakeSocket;
+    await toRoom(host, { t: "join" });
+    await toRoom(tv, { t: "join" });
+    const l = await link();
+    await toRoom(tv, { t: "phone-controller-key", hash: l.hash });
+    const phone = (await connect(l.id, "phone-controller")) as FakeSocket;
+    await toRoom(phone, { t: "join", key: l.key });
+
+    // The TV isn't the host; the phone's broadcast still reaches it, marked as the phone controller's.
+    await say(phone, { to: "all", msg: { t: "nav", a: "ok" } });
+    await say(phone, { to: "all", msg: { t: "games" } });
+    const navs = heard(tv, "nav");
+    expect(navs.at(-1)).toMatchObject({ from: l.id, phoneController: true });
+    expect(phoneCommand(navs.at(-1)!, l.id)).toEqual({ kind: "nav", a: "ok" });
+    expect(phoneCommand(heard(tv, "games").at(-1)!, l.id)).toEqual({ kind: "games" });
+    // Another player's screen hears it too, and ignores it: it isn't their phone controller.
+    expect(phoneCommand(heard(host, "nav").at(-1)!, "0000000000000000")).toBeNull();
+
+    // The TV's go reaches its phone controller, from the TV.
+    const url = "https://play.housetandem.com/phone?code=ABCD#k=" + "0".repeat(32);
+    await say(tv, { to: "all", msg: { t: "go", url } });
+    expect(goUrl(heard(phone, "go").at(-1)!, "b", "https://coins.housetandem.com")).toBe(url);
+    // A go from someone else at the table is not followed.
+    await say(host, { to: "all", msg: { t: "go", url: "https://play.housetandem.com/" } });
+    expect(goUrl(heard(phone, "go").at(-1)!, "b", "https://coins.housetandem.com")).toBeNull();
+  });
+});

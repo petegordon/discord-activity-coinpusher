@@ -27,11 +27,19 @@ export type Player = {
    * peers message; never taken from what the player sends.
    */
   accountId?: string;
+  /**
+   * The player's screen was opened by the House Tandem games hub (a TV), so
+   * their phone controller offers "← Games" (src/hub/README.md).
+   */
+  hub?: true;
 };
+
+/** What a phone controller's Menu sheet presses on its player's screen. */
+export type NavAction = "up" | "down" | "left" | "right" | "ok" | "back";
 
 export type Msg =
   /** peer → host, on (re)connect */
-  | { t: "hello"; player: { name: string; avatarUrl?: string } }
+  | { t: "hello"; player: { name: string; avatarUrl?: string; hub?: true } }
   /** host → all, whenever players or the count change */
   | { t: "state"; players: Player[]; game: GameState; hostId: string }
   /** host → all, ~15 Hz: the shelf's physics (src/sim/frame.ts) */
@@ -48,6 +56,12 @@ export type Msg =
   | { t: "unbind-phone-controller" }
   /** phone controller → host, on (re)connect: please send the current state */
   | { t: "phone-controller-hello" }
+  /** phone controller → all: move or press on its player's screen menus. Only that player's screen acts on it (src/hub/messages.ts). */
+  | { t: "nav"; a: NavAction }
+  /** phone controller → all: take its player's screen back to the games hub. Only that player's screen acts on it. */
+  | { t: "games" }
+  /** player → all: its phone controller should open this page (the hub's phone page). Only that phone controller follows, and only to an allowed address. */
+  | { t: "go"; url: string }
   /** relay → all (from "server", never a player): `playerId` just earned these achievements on their House Tandem account */
   | { t: "achievement"; playerId: string; ids: string[] };
 
@@ -78,8 +92,12 @@ export type ServerMsg =
  */
 export type Envelope = { from: string; to: Target; msg: Msg; phoneController?: boolean };
 
-/** The only message type a non-host may broadcast; transports drop the rest. */
-export const CLIENT_BROADCASTS: ReadonlySet<string> = new Set(["aim"]);
+/**
+ * The only message types a non-host may broadcast; transports drop the rest.
+ * nav, games and go pass between a player's screen and its own phone
+ * controller; the receiver checks who sent them (src/hub/messages.ts).
+ */
+export const CLIENT_BROADCASTS: ReadonlySet<string> = new Set(["aim", "nav", "games", "go"]);
 
 /** Cosmetic broadcasts that transports rate-limit per sender. */
 export const THROTTLED = "aim";

@@ -23,6 +23,7 @@
   },
   "storageKeys": [
     "\"dozer.best\"",
+    "\"dozer.hub\"",
     "\"dozer.muted\"",
     "\"dozer.name\"",
     "`dozer.remote.${room}`"

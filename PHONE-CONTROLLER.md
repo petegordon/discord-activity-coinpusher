@@ -38,6 +38,17 @@ The page keeps its old address, because QR codes and shared links point at it.
 - **Let go and jerk the phone up** to shake the shelf. There's also a **SHAKE** button.
 - The phone shows your coins, the team score and the tilt meter. It plays the sounds for your coins coming back, prizes and TILT.
 - It keeps the screen awake while connected.
+- **Menu** (top right) opens a sheet over the pad with a D-pad (▲ ◀ OK ▶ ▼) and **Back** that move a focus ring around the menus on the big screen (lobby, game over, the 📱 sheet, the top bar). While it is open the gestures are off. **Close** (or **Menu** again) turns them back on.
+
+## From the games hub (a TV)
+
+The House Tandem games hub (play.housetandem.com) can open the game on a TV with `#play=…` in the address (`src/hub/README.md`). The TV then:
+
+- keeps the hub's room in `sessionStorage` (a reload keeps it), plays as its saved name or **TV**, and connects to its own room as usual;
+- once connected, binds a phone controller to itself exactly as the 📱 sheet does, and sends the hub's first phone that phone link. The hub's other phones stay on the hub's phone page: one phone controller per player;
+- shows **← Games** in the top bar. It sends the phone controller `{ t: "go", url }` (the hub's phone page), waits 300 ms and goes back to the hub. The phone's Menu has **← Games** too, which does the same from the couch.
+
+On the TV, arrows, Enter and Escape and a gamepad's D-pad, A and B move the same focus ring, but never while the game is reading arrows, Space and S in play (unless a menu is open over it), and never inside the name field except to leave it.
 
 ## Identity, binding, and what a phone controller may do
 
@@ -50,6 +61,8 @@ The page keeps its old address, because QR codes and shared links point at it.
   - shake
 
   The last two count for its player. It can't join as a player or become host. Both transports mark a phone controller's connections, so the sender can't claim to be one.
+
+  It can also press its player's menus (`nav`) and ask for the games hub (`games`). These are broadcasts; only its own player's screen acts on them, checking the sender is the phone controller bound to it. The other way, a player's `go` is followed only by that player's phone controller, and only to the hub, a House Tandem site or the page's own origin (`src/hub/messages.ts`).
 - On the relay, a phone controller joins only with its key. The table registers the SHA-256 of the key with the room over its own socket (in its first message, and again on every new link or unbind). The phone controller sends the key in its first message, never in the socket's address. The room takes it only when a player there registered that key, and it then plays for that player only. A phone controller whose key isn't registered is closed (code 4003) without being sent anything; it keeps trying, slowly, so it picks the link up if it comes back. A phone controller outlasts a short drop of its player's connection (10 s). See `worker/src/phoneControllers.ts`.
 - Anyone with the link can play your coins, so the sheet warns not to show the code on a stream.
 
@@ -68,6 +81,9 @@ The wire uses the same words as the code. Every deploy updates the table, the ph
 | the phone link's key hash, registered with the room | `{ t: "join", phoneController }`, `{ t: "phone-controller-key", hash }`; kept as `phoneControllerKeyHash` on the player's socket |
 | the phone controllers in the room | `phoneControllers` in the peers message |
 | the phone-as-controller page | `/phone?room=…&t=…#k=…` (`phone.html`) |
+| the phone controller's Menu, to its player's screen | `{ t: "nav", a }` (a: up, down, left, right, ok, back), `{ t: "games" }`, broadcast |
+| a player's screen, to its phone controller | `{ t: "go", url }`, broadcast |
+| a player's screen came from the games hub | `hub: true` in its `hello` player and on the player in `state` (absent otherwise) |
 
 Two things still say "remote":
 

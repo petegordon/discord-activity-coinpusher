@@ -23,13 +23,19 @@ export type RoomEvents = {
   role: (isHost: boolean) => void;
   /** The relay saved achievements to `playerId`'s House Tandem account. */
   achievement: (playerId: string, ids: string[]) => void;
+  /** A nav, games or go message, unchecked: src/hub/messages.ts says whether it is for us. */
+  hub: (env: Envelope) => void;
 };
 
 /**
  * `key` proves ownership of `id` (see identityKey.ts) and is never broadcast.
  * `ticket` admits a player to a Discord room on the relay (worker/src/roomTicket.ts).
+ * `hub`: this screen was opened by the games hub (Player.hub).
  */
-export type Self = { id: string; key: string; name: string; avatarUrl?: string; ticket?: string };
+export type Self = { id: string; key: string; name: string; avatarUrl?: string; ticket?: string; hub?: boolean };
+
+/** The games hub messages between a player's screen and its phone controller (src/hub/messages.ts). */
+export type HubMsg = Extract<Msg, { t: "nav" | "games" | "go" }>;
 
 /** Loads the physics for a new host. Tests pass their own. */
 export type SimFactory = () => Promise<Sim>;
@@ -109,6 +115,11 @@ export class Room {
 
   rematch() {
     if (this.authority) this.broadcast(this.authority.rematch());
+  }
+
+  /** To our phone controller (go) or, from a phone controller, to its player's screen (nav, games). */
+  hubSend(msg: HubMsg) {
+    this.transport.send(msg, "all");
   }
 
   /** Where our chute points, while aiming. */
@@ -193,6 +204,10 @@ export class Room {
       }
       return;
     }
+    if (msg.t === "nav" || msg.t === "games" || msg.t === "go") {
+      this.events.emit("hub", env);
+      return;
+    }
     if (msg.t === "aim") {
       const player = this.playerFor(env.from);
       if (player) this.events.emit("aim", player.id, clampAim(Number(msg.aim)));
@@ -238,14 +253,19 @@ export class Room {
       clearInterval(this.pruneTimer);
       this.pruneTimer = setInterval(() => this.prune(), PRUNE_CHECK_MS);
       this.tickTimer = setInterval(() => this.authority === authority && this.broadcast(authority.tick()), TICK_MS);
-      this.broadcast(authority.join(this.self.id, { name: this.self.name, avatarUrl: this.self.avatarUrl }));
+      this.broadcast(authority.join(this.self.id, this.hello()));
     } else {
       this.authority = null;
       this.missingSince.clear();
       clearInterval(this.pruneTimer);
-      this.transport.send({ t: "hello", player: { name: this.self.name, avatarUrl: this.self.avatarUrl } }, "host");
+      this.transport.send({ t: "hello", player: this.hello() }, "host");
     }
     this.events.emit("role", isHost);
+  }
+
+  /** What we tell the host about ourselves. `hub` only when set, so other players' hellos are unchanged. */
+  private hello(): { name: string; avatarUrl?: string; hub?: true } {
+    return { name: this.self.name, avatarUrl: this.self.avatarUrl, ...(this.self.hub ? { hub: true as const } : {}) };
   }
 
   /** Host only: who is connected right now (players and phone controllers). Absent players are dropped after the grace period. */

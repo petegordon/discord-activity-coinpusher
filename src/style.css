@@ -394,6 +394,21 @@ input:focus-visible {
   outline-offset: 2px;
 }
 
+/* Focus moved by a phone controller's Menu, the keyboard or a gamepad (src/hub/focus.ts): seen from the couch. */
+.tv-focus,
+.tv-focus:focus {
+  outline: 3px solid var(--gold);
+  outline-offset: 3px;
+  box-shadow: 0 0 0 6px rgba(0, 0, 0, 0.55);
+}
+
+.games-btn {
+  height: 40px;
+  font-weight: 700;
+  background: var(--panel);
+  backdrop-filter: blur(8px);
+}
+
 /* ---------- cards ---------- */
 
 .card-layer {
